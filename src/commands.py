@@ -8,10 +8,9 @@ from typing import Dict, Any, Optional, List, Tuple
 from datetime import datetime, timezone
 from utils import log, format_seconds, get_log_history
 
-
 class CommandHandler:
     """Handles admin commands and public help/start replies."""
-
+    
     def __init__(
         self,
         config,
@@ -24,7 +23,7 @@ class CommandHandler:
     ):
         """
         Initialize command handler.
-
+        
         Args:
             config: Config object
             state_manager: StateManager instance
@@ -37,7 +36,7 @@ class CommandHandler:
         self.telegram = telegram_handler
         self.reddit = reddit_handler
         self.media = media_handler
-
+        
         # Command registry
         self.commands = {
             "/start": self.cmd_start,
@@ -45,27 +44,27 @@ class CommandHandler:
             "/help": self.cmd_help,
             "/skip": self.cmd_skip,
         }
-
+    
     def process_command(self, text: str, is_admin: bool = False) -> Optional[str]:
         """
         Process command text and return response.
-
+        
         Args:
             text: Command text from user
-
+        
         Returns:
             Response text or None
         """
         text = text.strip()
-
+        
         if not text.startswith("/"):
             return None
-
+        
         # Split command and args
         parts = text.split(maxsplit=1)
         command = parts[0].lower()
         args = parts[1] if len(parts) > 1 else ""
-
+        
         handler = self.commands.get(command)
         if not is_admin and command not in {"/start", "/help"}:
             return None
@@ -78,7 +77,7 @@ class CommandHandler:
             except Exception as e:
                 log(f"Error processing command {command}: {e}", "ERROR")
                 return f"❌ Error processing command: {str(e)}"
-
+        
         return None
 
     def _local_datetime(self) -> datetime:
@@ -222,7 +221,11 @@ class CommandHandler:
         try:
             reddit = self._build_reddit_handler()
             payload = reddit.fetch_subreddit_new(subreddit, limit=1, timeout=12)
-            children = payload.get("data", {}).get("children", []) if isinstance(payload, dict) else []
+            children = (
+                payload.get("data", {}).get("children", [])
+                if isinstance(payload, dict)
+                else []
+            )
             count = len(children) if isinstance(children, list) else 0
             return True, f"r/{subreddit} reachable ({count} item{'s' if count != 1 else ''})"
         except Exception as exc:
@@ -293,7 +296,9 @@ class CommandHandler:
             post = history[-1]
             subreddit = str(post.get("subreddit") or "?").strip()
             media_type = str(post.get("type") or "?").strip()
-            posted_at = self._format_utc_timestamp(post.get("timestamp") or post.get("posted_at_utc"))
+            posted_at = self._format_utc_timestamp(
+                post.get("timestamp") or post.get("posted_at_utc")
+            )
             return f"r/{subreddit} [{media_type}] at {posted_at}"
 
         return "none recorded"
@@ -472,7 +477,7 @@ class CommandHandler:
             pending = self.state.get_pending()
             lines.append(f"📝 Pending: Yes (r/{pending.get('subreddit')})")
 
-            deadline = pending.get("deadline_utc")
+            deadline = pending.get('deadline_utc')
             if deadline:
                 try:
                     deadline_dt = datetime.fromisoformat(deadline)
@@ -538,7 +543,9 @@ class CommandHandler:
             if self.scheduler.is_within_active_hours():
                 lines.append("🕒 Active hours: Currently active")
             else:
-                lines.append(f"🕒 Active hours: Inactive (paused until {self.config.active_hours_start})")
+                lines.append(
+                    f"🕒 Active hours: Inactive (paused until {self.config.active_hours_start})"
+                )
 
         return "\n".join(lines)
 
@@ -562,8 +569,8 @@ class CommandHandler:
         if history:
             lines.append("\n🧾 Last 5 posts:")
             for post in history:
-                sr = post.get("subreddit", "?")
-                ptype = post.get("type", "?")
+                sr = post.get('subreddit', '?')
+                ptype = post.get('type', '?')
                 emoji = "🖼️" if ptype == "image" else "🎥"
                 lines.append(f"  {emoji} r/{sr}")
 
@@ -630,7 +637,9 @@ class CommandHandler:
 
         if include_runtime_logs:
             runtime_logs = [
-                item for item in get_log_history(80) if str(item.get("level") or "").upper() in {"WARN", "ERROR"}
+                item
+                for item in get_log_history(80)
+                if str(item.get("level") or "").upper() in {"WARN", "ERROR"}
             ][: min(limit, 10)]
             lines.append("")
             if runtime_logs:
@@ -656,7 +665,10 @@ class CommandHandler:
             cleared = self.state.clear_recent_errors()
             self.state.save()
             log(f"Cleared {cleared} stored error record(s) by admin command")
-            return f"Cleared {cleared} stored error record(s). Emergency pause counters were not reset."
+            return (
+                f"Cleared {cleared} stored error record(s). "
+                "Emergency pause counters were not reset."
+            )
 
         if raw in {"help", "?"}:
             return "Usage: /errors [count] or /errors clear"
@@ -718,7 +730,8 @@ class CommandHandler:
             f"image {int(getattr(self.config, 'auto_recovery_image_target_mb', 8) or 8)} MB)"
         )
         lines.append(
-            f"Stuck pending skip: {int(getattr(self.config, 'auto_recovery_stuck_pending_minutes', 90) or 90)} min"
+            "Stuck pending skip: "
+            f"{int(getattr(self.config, 'auto_recovery_stuck_pending_minutes', 90) or 90)} min"
         )
         lines.append(
             "Admin alert: "
@@ -726,9 +739,7 @@ class CommandHandler:
             f"failure(s) / {window} min, "
             f"{int(getattr(self.config, 'auto_recovery_notify_cooldown_minutes', 30) or 30)} min cooldown"
         )
-        lines.append(
-            f"Recent failure count: {failures}/{int(getattr(self.config, 'auto_recovery_notify_threshold', 3) or 3)}"
-        )
+        lines.append(f"Recent failure count: {failures}/{int(getattr(self.config, 'auto_recovery_notify_threshold', 3) or 3)}")
         lines.append(f"Last admin alert: {self._format_utc_timestamp(last_notice) if last_notice else 'none'}")
 
         if events:
@@ -792,7 +803,10 @@ class CommandHandler:
         lines = ["Emergency Pause\n"]
         lines.append(f"Status: {'On' if enabled else 'Off'}")
         lines.append(f"Window: {window} min")
-        lines.append(f"Admin alert: {'On' if getattr(self.config, 'emergency_pause_notify_admin', True) else 'Off'}")
+        lines.append(
+            "Admin alert: "
+            f"{'On' if getattr(self.config, 'emergency_pause_notify_admin', True) else 'Off'}"
+        )
         if active_pause:
             lines.append("")
             lines.append(
@@ -870,7 +884,11 @@ class CommandHandler:
         if action in {"list", "show"}:
             queue = self.state.get_post_queue()
             if not queue:
-                return "📦 Post Queue\n\nQueue is empty.\nQueue controls are disabled in simplified approval mode."
+                return (
+                    "📦 Post Queue\n\n"
+                    "Queue is empty.\n"
+                    "Queue controls are disabled in simplified approval mode."
+                )
 
             lines = ["📦 Post Queue", f"{len(queue)} approved item(s)\n"]
             for index, item in enumerate(queue[:10], 1):
@@ -878,7 +896,10 @@ class CommandHandler:
             if len(queue) > 10:
                 lines.append(f"...and {len(queue) - 10} more.")
 
-            lines.append("\nCommands: /queue post, /queue remove N, /queue up N, /queue down N, /queue clear")
+            lines.append(
+                "\nCommands: /queue post, /queue remove N, /queue up N, "
+                "/queue down N, /queue clear"
+            )
             return "\n".join(lines)
 
         if action in {"post", "next"}:
@@ -960,11 +981,21 @@ class CommandHandler:
         keywords = self.state.list_blocked_title_keywords()
 
         lines = ["Admin Blocks\n"]
-        lines.append(f"Authors ({len(authors)}): {self._format_block_values(authors, prefix='u/')}")
-        lines.append(f"Subreddits ({len(subreddits)}): {self._format_block_values(subreddits, prefix='r/')}")
-        lines.append(f"Title keywords ({len(keywords)}): {self._format_block_values(keywords)}")
         lines.append(
-            "\nUse: /blocks clear authors, /blocks clear subreddits, /blocks clear keywords, or /blocks clear all"
+            f"Authors ({len(authors)}): "
+            f"{self._format_block_values(authors, prefix='u/')}"
+        )
+        lines.append(
+            f"Subreddits ({len(subreddits)}): "
+            f"{self._format_block_values(subreddits, prefix='r/')}"
+        )
+        lines.append(
+            f"Title keywords ({len(keywords)}): "
+            f"{self._format_block_values(keywords)}"
+        )
+        lines.append(
+            "\nUse: /blocks clear authors, /blocks clear subreddits, "
+            "/blocks clear keywords, or /blocks clear all"
         )
         return "\n".join(lines)
 
@@ -1058,10 +1089,14 @@ class CommandHandler:
         variants = list(getattr(self.config, "caption_variants", []) or [])
         rules = getattr(self.config, "subreddit_rules", {}) or {}
         template_rules = [
-            subreddit for subreddit, rule in rules.items() if isinstance(rule, dict) and rule.get("caption_template")
+            subreddit
+            for subreddit, rule in rules.items()
+            if isinstance(rule, dict) and rule.get("caption_template")
         ]
         variant_rules = [
-            subreddit for subreddit, rule in rules.items() if isinstance(rule, dict) and rule.get("caption_variants")
+            subreddit
+            for subreddit, rule in rules.items()
+            if isinstance(rule, dict) and rule.get("caption_variants")
         ]
 
         lines = ["Caption Settings\n"]
@@ -1110,7 +1145,10 @@ class CommandHandler:
             f"Title similarity: {'On' if title_enabled else 'Off'} "
             f"(threshold {title_threshold:.2f}, last {title_limit})"
         )
-        lines.append(f"Author cooldown: {'On' if author_enabled else 'Off'} ({author_hours}h)")
+        lines.append(
+            f"Author cooldown: {'On' if author_enabled else 'Off'} "
+            f"({author_hours}h)"
+        )
         lines.append("")
         lines.append(f"Stored title signatures: {title_signatures}")
         lines.append(f"Stored author cooldown entries: {author_history}")
@@ -1243,11 +1281,11 @@ class CommandHandler:
             return "❌ No pending post to skip"
 
         pending = self.state.get_pending()
-        post_id = pending.get("id", "unknown")
-        post_url = pending.get("url", "")
-        post_title = pending.get("title", "")
-        permalink = pending.get("permalink", "")
-        crosspost_parent = pending.get("crosspost_parent", "")
+        post_id = pending.get('id', 'unknown')
+        post_url = pending.get('url', '')
+        post_title = pending.get('title', '')
+        permalink = pending.get('permalink', '')
+        crosspost_parent = pending.get('crosspost_parent', '')
 
         # Mark as skipped and clear
         self.state.mark_skipped(
@@ -1259,13 +1297,16 @@ class CommandHandler:
             post=pending,
         )
         self.state.clear_pending()
-        self.state.increment_stat("total_skips")
+        self.state.increment_stat('total_skips')
         self.state.increment_daily_skips(self._local_date_key())
         self.state.save()
 
         log(f"Post skipped by admin: {post_id}")
 
-        return f"⏭️ Skipped post from r/{pending.get('subreddit')}. Next post will be created on schedule."
+        return (
+            f"⏭️ Skipped post from r/{pending.get('subreddit')}. "
+            "Next post will be created on schedule."
+        )
 
     def cmd_next(self, args: str) -> str:
         """Handle /next command"""
@@ -1296,7 +1337,8 @@ class CommandHandler:
 
         lines.append(f"📣 Channel: {self.config.get_default_channel() or 'Not set'}")
         lines.append(
-            "👽 Reddit API: " + ("OAuth app-only" if self.config.has_reddit_oauth_credentials() else "Legacy anonymous")
+            "👽 Reddit API: "
+            + ("OAuth app-only" if self.config.has_reddit_oauth_credentials() else "Legacy anonymous")
         )
         if self.config.uses_legacy_reddit_user_agent():
             lines.append("🪪 Reddit user-agent: needs review")
@@ -1304,17 +1346,25 @@ class CommandHandler:
         lines.append(
             f"✍️ Caption: {caption_labels.get(getattr(self.config, 'caption_mode', 'template'), 'Custom caption')}"
         )
-        lines.append(f"🧩 Caption variants: {len(getattr(self.config, 'caption_variants', []) or [])}")
-        lines.append(f"👍 Reactions: {'On' if getattr(self.config, 'auto_reactions_enabled', True) else 'Off'}")
+        lines.append(
+            f"🧩 Caption variants: {len(getattr(self.config, 'caption_variants', []) or [])}"
+        )
+        lines.append(
+            f"👍 Reactions: {'On' if getattr(self.config, 'auto_reactions_enabled', True) else 'Off'}"
+        )
 
         if self.config.post_interval_randomize:
             lines.append(f"🎲 Randomize: ±{self.config.randomize_range_minutes} min")
 
         if self.config.active_hours_enabled:
-            lines.append(f"🕒 Active hours: {self.config.active_hours_start} - {self.config.active_hours_end}")
+            lines.append(
+                f"🕒 Active hours: {self.config.active_hours_start} - {self.config.active_hours_end}"
+            )
 
         if getattr(self.config, "weekly_schedule_enabled", False):
-            lines.append(f"🗓️ Weekly schedule: On ({len(getattr(self.config, 'weekly_schedule', {}) or {})} rule(s))")
+            lines.append(
+                f"🗓️ Weekly schedule: On ({len(getattr(self.config, 'weekly_schedule', {}) or {})} rule(s))"
+            )
         else:
             lines.append("🗓️ Weekly schedule: Off")
 
@@ -1323,7 +1373,9 @@ class CommandHandler:
         if self.config.daily_post_limit > 0:
             lines.append(f"📅 Daily limit: {self.config.daily_post_limit} posts")
 
-        lines.append(f"🙈 Spoiler posts: {'On' if getattr(self.config, 'spoiler_posts_enabled', False) else 'Off'}")
+        lines.append(
+            f"🙈 Spoiler posts: {'On' if getattr(self.config, 'spoiler_posts_enabled', False) else 'Off'}"
+        )
         if getattr(self.config, "image_quality_rules_enabled", True):
             image_parts = [
                 f">={getattr(self.config, 'min_image_width', 800)}x{getattr(self.config, 'min_image_height', 0) or 'any'}",
@@ -1333,7 +1385,9 @@ class CommandHandler:
                 ),
             ]
             if getattr(self.config, "image_blur_filter_enabled", False):
-                image_parts.append(f"blur {float(getattr(self.config, 'image_blur_score_min', 35.0) or 35.0):g}+")
+                image_parts.append(
+                    f"blur {float(getattr(self.config, 'image_blur_score_min', 35.0) or 35.0):g}+"
+                )
             if getattr(self.config, "image_screenshot_filter_enabled", False):
                 image_parts.append("no screenshots")
             if getattr(self.config, "image_text_heavy_filter_enabled", False):
@@ -1351,9 +1405,7 @@ class CommandHandler:
         )
         video_duration = int(getattr(self.config, "max_video_length_seconds", 0) or 0)
         video_duration_text = f"{video_duration}s" if video_duration > 0 else "unlimited"
-        video_audio = str(getattr(self.config, "video_audio_policy", "allow_silent") or "allow_silent").replace(
-            "_", " "
-        )
+        video_audio = str(getattr(self.config, "video_audio_policy", "allow_silent") or "allow_silent").replace("_", " ")
         video_orientation = getattr(self.config, "video_orientation_rule", "any")
         video_convert = "mp4" if getattr(self.config, "video_convert_to_mp4", True) else "original"
         video_compress = (
@@ -1374,7 +1426,9 @@ class CommandHandler:
 
         rule_count = len(getattr(self.config, "subreddit_rules", {}) or {})
         lines.append(f"📌 Per-subreddit rules: {rule_count}")
-        lines.append(f"🎯 Smart scoring: {'On' if getattr(self.config, 'smart_scoring_enabled', True) else 'Off'}")
+        lines.append(
+            f"🎯 Smart scoring: {'On' if getattr(self.config, 'smart_scoring_enabled', True) else 'Off'}"
+        )
         lines.append(
             "🧬 Duplicate detection: "
             f"title {'On' if getattr(self.config, 'duplicate_title_similarity_enabled', True) else 'Off'}, "

@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from scripts.doctor import check_media_tools, load_runtime_configs
+from scripts.doctor import check_media_tools, has_reddit_credentials, load_runtime_configs
 
 
 class DoctorTests(unittest.TestCase):
@@ -32,6 +32,13 @@ class DoctorTests(unittest.TestCase):
     def test_media_tool_check_reports_only_missing_commands(self) -> None:
         with patch("scripts.doctor.shutil.which", side_effect=lambda name: "/bin/ffmpeg" if name == "ffmpeg" else None):
             self.assertEqual(check_media_tools(), ["ffprobe"])
+
+    def test_current_reddit_credential_helper_is_supported(self) -> None:
+        class CurrentConfig:
+            def has_reddit_oauth_credentials(self) -> bool:
+                return True
+
+        self.assertTrue(has_reddit_credentials(CurrentConfig()))
 
 
 if __name__ == "__main__":

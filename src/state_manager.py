@@ -15,13 +15,11 @@ from urllib.parse import unquote, urlsplit
 from utils import log
 from url_utils import path_for_domain
 
-
 class StateManager:
     """Manages persistent state for the bot"""
-
     ERROR_HISTORY_LIMIT = 200
     RECOVERY_HISTORY_LIMIT = 500
-
+    
     def __init__(self, state_file: str = "state.json"):
         self.state_file = state_file
         self.state: Dict[str, Any] = self._default_state()
@@ -32,7 +30,7 @@ class StateManager:
         parent = os.path.dirname(os.path.abspath(self.state_file))
         if parent:
             os.makedirs(parent, exist_ok=True)
-
+    
     def _default_state(self) -> Dict[str, Any]:
         """Return default state structure"""
         return {
@@ -44,9 +42,9 @@ class StateManager:
             "skipped_posts": [],  # List of skipped Reddit IDs
             "posted_media_urls": [],  # Media URLs successfully posted
             "skipped_media_urls": [],  # Media URLs skipped by admin
-            "img_streak": 0,  # Current image streak count
+            "img_streak": 0,   # Current image streak count
             "subreddit_streak": [],  # Recent subreddit names
-            "pending": None,  # Current pending approval item
+            "pending": None,   # Current pending approval item
             "post_queue": [],  # Approved items waiting for scheduled posting
             "blocked_authors": [],  # Authors blocked from admin preview buttons
             "blocked_subreddits": [],  # Subreddits blocked from admin preview buttons
@@ -84,9 +82,9 @@ class StateManager:
                 "total_approvals": 0,
                 "total_skips": 0,
                 "start_date": datetime.now(timezone.utc).isoformat(),
-            },
+            }
         }
-
+    
     def load(self, quiet: bool = False) -> bool:
         """Load state from file"""
         if not os.path.exists(self.state_file):
@@ -94,17 +92,17 @@ class StateManager:
                 log(f"No state file found, creating new: {self.state_file}")
             self.state = self._default_state()
             return False
-
+        
         try:
-            with open(self.state_file, "r", encoding="utf-8") as f:
+            with open(self.state_file, 'r', encoding='utf-8') as f:
                 loaded = json.load(f)
-
+            
             # Merge with defaults to ensure all keys exist
             default = self._default_state()
             for key, value in default.items():
                 if key not in loaded:
                     loaded[key] = value
-
+            
             self.state = loaded
 
             # Ensure expected list types exist even if state was edited manually
@@ -149,7 +147,7 @@ class StateManager:
                     self.state[key] = max(0, int(self.state.get(key, 0) or 0))
                 except (TypeError, ValueError):
                     self.state[key] = 0
-
+              
             # Trim seen posts to prevent file bloat
             if len(self.state["seen_posts"]) > 10000:
                 self.state["seen_posts"] = self.state["seen_posts"][-5000:]
@@ -180,17 +178,17 @@ class StateManager:
             self._clean_block_values("blocked_authors")
             self._clean_block_values("blocked_subreddits")
             self._clean_block_values("blocked_title_keywords")
-
+              
             if not quiet:
                 log(f"State loaded: {len(self.state['seen_posts'])} seen posts, pending={self.has_pending()}")
             return True
-
+            
         except Exception as e:
             if not quiet:
                 log(f"Error loading state: {e}", "ERROR")
             self.state = self._default_state()
             return False
-
+    
     def save(self) -> bool:
         """Save state to file"""
         temp_file = f"{self.state_file}.{os.getpid()}.{threading.get_ident()}.tmp"
@@ -211,10 +209,14 @@ class StateManager:
                 self.state["subreddit_streak"] = list(self.state["subreddit_streak"])[-10:]
                 self.state["post_history"] = list(self.state["post_history"])[-100:]
                 self.state["post_analytics"] = [
-                    item for item in list(self.state.get("post_analytics", [])) if isinstance(item, dict)
+                    item
+                    for item in list(self.state.get("post_analytics", []))
+                    if isinstance(item, dict)
                 ][-2000:]
                 self.state["author_history"] = [
-                    item for item in list(self.state.get("author_history", [])) if isinstance(item, dict)
+                    item
+                    for item in list(self.state.get("author_history", []))
+                    if isinstance(item, dict)
                 ][-2000:]
                 self.state["post_queue"] = [
                     item for item in list(self.state.get("post_queue", [])) if isinstance(item, dict)
@@ -222,7 +224,9 @@ class StateManager:
                 self._trim_error_history()
                 self._trim_recovery_events()
                 self.state["emergency_failures"] = [
-                    item for item in list(self.state.get("emergency_failures", [])) if isinstance(item, dict)
+                    item
+                    for item in list(self.state.get("emergency_failures", []))
+                    if isinstance(item, dict)
                 ][-500:]
                 if not isinstance(self.state.get("emergency_pause"), dict):
                     self.state["emergency_pause"] = dict(self._default_state()["emergency_pause"])
@@ -230,7 +234,7 @@ class StateManager:
                 self._clean_block_values("blocked_subreddits")
                 self._clean_block_values("blocked_title_keywords")
 
-                with open(temp_file, "w", encoding="utf-8") as f:
+                with open(temp_file, 'w', encoding='utf-8') as f:
                     json.dump(self.state, f, indent=2, ensure_ascii=False)
                     f.flush()
                     os.fsync(f.fileno())
@@ -243,7 +247,7 @@ class StateManager:
                     os.chmod(self.state_file, 0o600)
                 except OSError:
                     pass
-
+            
             return True
         except Exception as e:
             try:
@@ -253,38 +257,38 @@ class StateManager:
                 pass
             log(f"Error saving state: {e}", "ERROR")
             return False
-
+    
     def backup(self) -> bool:
         """Create a backup of the state file"""
         if not os.path.exists(self.state_file):
             return False
-
+        
         try:
             self._ensure_parent_dir()
             timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
             backup_file = f"{self.state_file}.backup_{timestamp}"
-
-            with open(self.state_file, "r", encoding="utf-8") as f:
+            
+            with open(self.state_file, 'r', encoding='utf-8') as f:
                 data = f.read()
-
-            with open(backup_file, "w", encoding="utf-8") as f:
+            
+            with open(backup_file, 'w', encoding='utf-8') as f:
                 f.write(data)
             try:
                 os.chmod(backup_file, 0o600)
             except OSError:
                 pass
-
+            
             log(f"State backed up to: {backup_file}")
             return True
         except Exception as e:
             log(f"Error backing up state: {e}", "ERROR")
             return False
-
+    
     # Seen posts
     def get_seen_posts(self) -> Set[str]:
         """Get set of seen post IDs"""
         return set(self.state["seen_posts"])
-
+    
     def mark_seen(
         self,
         post_id: str,
@@ -307,7 +311,7 @@ class StateManager:
             permalink=permalink,
             crosspost_parent=crosspost_parent,
         )
-
+    
     def is_seen(self, post_id: str) -> bool:
         """Check if post has been seen"""
         return post_id in self.state["seen_posts"]
@@ -633,8 +637,16 @@ class StateManager:
         are seen, posted, or skipped.
         """
         before = len(self.get_seen_signatures())
-        seen_ids = self.get_seen_posts() | self.get_posted_posts() | self.get_skipped_posts()
-        seen_urls = self.get_seen_media_urls() | self.get_posted_media_urls() | self.get_skipped_media_urls()
+        seen_ids = (
+            self.get_seen_posts()
+            | self.get_posted_posts()
+            | self.get_skipped_posts()
+        )
+        seen_urls = (
+            self.get_seen_media_urls()
+            | self.get_posted_media_urls()
+            | self.get_skipped_media_urls()
+        )
 
         pending = self.get_pending()
         if isinstance(pending, dict):
@@ -748,44 +760,44 @@ class StateManager:
         """Get set of skipped media URLs (normalized)."""
         urls = self.state.get("skipped_media_urls", [])
         return {self._normalize_url(u) for u in urls if isinstance(u, str)}
-
+    
     # Image streak
     def get_img_streak(self) -> int:
         """Get current image streak"""
         return self.state.get("img_streak", 0)
-
+    
     def increment_img_streak(self) -> None:
         """Increment image streak"""
         self.state["img_streak"] = self.get_img_streak() + 1
-
+    
     def reset_img_streak(self) -> None:
         """Reset image streak to 0"""
         self.state["img_streak"] = 0
-
+    
     # Subreddit streak
     def get_subreddit_streak(self) -> List[str]:
         """Get recent subreddit streak"""
         return self.state.get("subreddit_streak", [])
-
+    
     def add_to_subreddit_streak(self, subreddit: str) -> None:
         """Add subreddit to streak"""
         streak = self.get_subreddit_streak()
         streak.append(subreddit)
         self.state["subreddit_streak"] = streak[-10:]  # Keep last 10
-
+    
     # Pending item
     def has_pending(self) -> bool:
         """Check if there's a pending approval item"""
         return isinstance(self.state.get("pending"), dict)
-
+    
     def get_pending(self) -> Optional[Dict[str, Any]]:
         """Get pending approval item"""
         return self.state.get("pending")
-
+    
     def set_pending(self, pending_data: Dict[str, Any]) -> None:
         """Set pending approval item"""
         self.state["pending"] = pending_data
-
+    
     def clear_pending(self) -> None:
         """Clear pending approval item"""
         self.state["pending"] = None
@@ -860,7 +872,12 @@ class StateManager:
         queue = self.get_post_queue()
         zero_index = index - 1
         target_index = zero_index + direction
-        if zero_index < 0 or zero_index >= len(queue) or target_index < 0 or target_index >= len(queue):
+        if (
+            zero_index < 0
+            or zero_index >= len(queue)
+            or target_index < 0
+            or target_index >= len(queue)
+        ):
             return False
 
         queue[zero_index], queue[target_index] = queue[target_index], queue[zero_index]
@@ -876,7 +893,9 @@ class StateManager:
     def get_queued_post_ids(self) -> Set[str]:
         """Get queued Reddit post IDs."""
         return {
-            str(item.get("id") or "").strip() for item in self.get_post_queue() if str(item.get("id") or "").strip()
+            str(item.get("id") or "").strip()
+            for item in self.get_post_queue()
+            if str(item.get("id") or "").strip()
         }
 
     def get_queued_media_urls(self) -> Set[str]:
@@ -1046,77 +1065,77 @@ class StateManager:
             "subreddits": len(self.list_blocked_subreddits()),
             "keywords": len(self.list_blocked_title_keywords()),
         }
-
+    
     # Telegram update offset
     def get_update_offset(self) -> int:
         """Get Telegram update offset"""
         return self.state.get("tg_update_offset", 0)
-
+    
     def set_update_offset(self, offset: int) -> None:
         """Set Telegram update offset"""
         self.state["tg_update_offset"] = offset
-
+    
     # Last tick
     def get_last_tick(self) -> Optional[str]:
         """Get last tick timestamp (ISO format)"""
         return self.state.get("last_tick_utc")
-
+    
     def set_last_tick(self, timestamp: str) -> None:
         """Set last tick timestamp"""
         self.state["last_tick_utc"] = timestamp
-
+    
     # Reddit backoff
     def get_reddit_backoff(self) -> Optional[str]:
         """Get Reddit backoff deadline (ISO format)"""
         return self.state.get("reddit_backoff_until_utc")
-
+    
     def set_reddit_backoff(self, until: str) -> None:
         """Set Reddit backoff deadline"""
         self.state["reddit_backoff_until_utc"] = until
-
+    
     def clear_reddit_backoff(self) -> None:
         """Clear Reddit backoff"""
         self.state["reddit_backoff_until_utc"] = None
-
+    
     # Preview times
     def get_preview_times(self) -> List[str]:
         """Get recent preview timestamps"""
         return self.state.get("preview_times_utc", [])
-
+    
     def add_preview_time(self, timestamp: str) -> None:
         """Add preview timestamp"""
         times = self.get_preview_times()
         times.append(timestamp)
         self.state["preview_times_utc"] = times[-50:]  # Keep last 50
-
+    
     def set_preview_times(self, times: List[str]) -> None:
         """Set preview times list"""
         self.state["preview_times_utc"] = times
-
+    
     # Cache
     def get_cache(self, key: str) -> Optional[Dict[str, Any]]:
         """Get cached data by key"""
         return self.state.get("cache", {}).get(key)
-
+    
     def set_cache(self, key: str, data: Dict[str, Any]) -> None:
         """Set cached data"""
         if "cache" not in self.state:
             self.state["cache"] = {}
         self.state["cache"][key] = data
-
+    
     def clear_cache(self) -> None:
         """Clear all cache"""
         self.state["cache"] = {}
-
+    
     # Post history
     def add_to_history(self, post_data: Dict[str, Any]) -> None:
         """Add post to history"""
         if "post_history" not in self.state:
             self.state["post_history"] = []
-
+        
         self.state["post_history"].append(post_data)
         self.state["post_history"] = self.state["post_history"][-100:]  # Keep last 100
-
+    
     def get_history(self, limit: int = 10) -> List[Dict[str, Any]]:
         """Get recent post history"""
         history = self.state.get("post_history", [])
@@ -1306,7 +1325,9 @@ class StateManager:
         if reaction_total is None and reactions:
             reaction_total = sum(reactions.values())
         if reaction_total is None:
-            reaction_total = self._coerce_int(message.get("reaction_count", message.get("reactions_count")))
+            reaction_total = self._coerce_int(
+                message.get("reaction_count", message.get("reactions_count"))
+            )
 
         if reactions:
             metrics["reactions"] = reactions
@@ -1439,7 +1460,11 @@ class StateManager:
 
     def get_post_analytics(self, limit: int = 50) -> List[Dict[str, Any]]:
         """Return recent tracked post analytics, newest first."""
-        records = [item for item in self.state.get("post_analytics", []) if isinstance(item, dict)]
+        records = [
+            item
+            for item in self.state.get("post_analytics", [])
+            if isinstance(item, dict)
+        ]
         if limit and limit > 0:
             records = records[-limit:]
         return list(reversed(records))
@@ -1601,11 +1626,17 @@ class StateManager:
 
         metric_parts = []
         if summary["view_records"]:
-            metric_parts.append(f"views {summary['total_views']} total / {summary['avg_views']:.1f} avg")
+            metric_parts.append(
+                f"views {summary['total_views']} total / {summary['avg_views']:.1f} avg"
+            )
         if summary["reaction_records"]:
-            metric_parts.append(f"reactions {summary['total_reactions']} total / {summary['avg_reactions']:.1f} avg")
+            metric_parts.append(
+                f"reactions {summary['total_reactions']} total / {summary['avg_reactions']:.1f} avg"
+            )
         if summary["forward_records"]:
-            metric_parts.append(f"forwards {summary['total_forwards']} total / {summary['avg_forwards']:.1f} avg")
+            metric_parts.append(
+                f"forwards {summary['total_forwards']} total / {summary['avg_forwards']:.1f} avg"
+            )
         if metric_parts:
             lines.append("Known metrics: " + "; ".join(metric_parts))
         else:
@@ -1633,7 +1664,10 @@ class StateManager:
                 title = str(record.get("title") or "").strip() or "(untitled)"
                 if len(title) > 54:
                     title = title[:51] + "..."
-                lines.append(f"  - {record.get('views', 0)} views | r/{record.get('subreddit', '?')} | {title}")
+                lines.append(
+                    f"  - {record.get('views', 0)} views | "
+                    f"r/{record.get('subreddit', '?')} | {title}"
+                )
 
         if summary["top_by_reactions"]:
             lines.append("")
@@ -1643,13 +1677,14 @@ class StateManager:
                 if len(title) > 54:
                     title = title[:51] + "..."
                 lines.append(
-                    f"  - {record.get('reaction_total', 0)} reactions | r/{record.get('subreddit', '?')} | {title}"
+                    f"  - {record.get('reaction_total', 0)} reactions | "
+                    f"r/{record.get('subreddit', '?')} | {title}"
                 )
 
         lines.append("")
         lines.append("Views, forwards, and reactions are filled when Telegram provides them in channel updates.")
         return "\n".join(lines)
-
+    
     # Daily posts
     def _daily_date_key(self, date_key: Optional[str] = None) -> str:
         """Return a normalized date key for daily counters."""
@@ -1715,7 +1750,11 @@ class StateManager:
 
         raw_timestamp = item.get("timestamp_utc") or item.get("timestamp")
         parsed = self._parse_event_time(raw_timestamp)
-        timestamp = parsed.isoformat() if parsed else datetime.now(timezone.utc).isoformat()
+        timestamp = (
+            parsed.isoformat()
+            if parsed
+            else datetime.now(timezone.utc).isoformat()
+        )
 
         event = {
             "timestamp_utc": timestamp,
@@ -1737,7 +1776,7 @@ class StateManager:
             if normalized:
                 history.append(normalized)
 
-        history = history[-self.ERROR_HISTORY_LIMIT :]
+        history = history[-self.ERROR_HISTORY_LIMIT:]
         self.state["error_history"] = history
         return history
 
@@ -1763,7 +1802,7 @@ class StateManager:
 
         history = self._trim_error_history()
         history.append(event)
-        self.state["error_history"] = history[-self.ERROR_HISTORY_LIMIT :]
+        self.state["error_history"] = history[-self.ERROR_HISTORY_LIMIT:]
         return event
 
     def record_failure(self, reason: str, date_key: Optional[str] = None) -> None:
@@ -1835,7 +1874,11 @@ class StateManager:
 
         raw_timestamp = item.get("timestamp_utc") or item.get("timestamp")
         parsed = self._parse_event_time(raw_timestamp)
-        timestamp = parsed.isoformat() if parsed else datetime.now(timezone.utc).isoformat()
+        timestamp = (
+            parsed.isoformat()
+            if parsed
+            else datetime.now(timezone.utc).isoformat()
+        )
 
         level = str(item.get("level") or "warn").strip().lower()
         if level not in {"info", "warn", "error"}:
@@ -1863,7 +1906,7 @@ class StateManager:
             event = self._normalize_recovery_event(item)
             if event:
                 events.append(event)
-        events = events[-self.RECOVERY_HISTORY_LIMIT :]
+        events = events[-self.RECOVERY_HISTORY_LIMIT:]
         self.state["recovery_events"] = events
         return events
 
@@ -1894,7 +1937,7 @@ class StateManager:
             return {}
         events = self._trim_recovery_events()
         events.append(event)
-        self.state["recovery_events"] = events[-self.RECOVERY_HISTORY_LIMIT :]
+        self.state["recovery_events"] = events[-self.RECOVERY_HISTORY_LIMIT:]
         return event
 
     def get_recovery_events(
@@ -1912,7 +1955,9 @@ class StateManager:
         if window_minutes and window_minutes > 0:
             cutoff = datetime.now(timezone.utc) - timedelta(minutes=window_minutes)
             events = [
-                item for item in events if (self._parse_event_time(item.get("timestamp_utc")) or cutoff) >= cutoff
+                item
+                for item in events
+                if (self._parse_event_time(item.get("timestamp_utc")) or cutoff) >= cutoff
             ]
         return list(reversed(events))[:limit]
 
@@ -1958,12 +2003,18 @@ class StateManager:
 
     def _trim_emergency_failures(self, window_minutes: Optional[int] = None) -> List[Dict[str, Any]]:
         """Keep emergency failure history bounded, optionally by rolling window."""
-        failures = [item for item in self.state.get("emergency_failures", []) if isinstance(item, dict)]
+        failures = [
+            item
+            for item in self.state.get("emergency_failures", [])
+            if isinstance(item, dict)
+        ]
 
         if window_minutes and window_minutes > 0:
             cutoff = datetime.now(timezone.utc) - timedelta(minutes=window_minutes)
             failures = [
-                item for item in failures if (self._parse_event_time(item.get("timestamp_utc")) or cutoff) >= cutoff
+                item
+                for item in failures
+                if (self._parse_event_time(item.get("timestamp_utc")) or cutoff) >= cutoff
             ]
 
         failures = failures[-500:]
@@ -2026,7 +2077,8 @@ class StateManager:
         self.state["emergency_failures"] = [
             item
             for item in self.state.get("emergency_failures", [])
-            if not isinstance(item, dict) or str(item.get("category") or "").strip().lower() != normalized
+            if not isinstance(item, dict)
+            or str(item.get("category") or "").strip().lower() != normalized
         ]
 
     def get_emergency_pause(self) -> Optional[Dict[str, Any]]:
@@ -2068,40 +2120,40 @@ class StateManager:
             "threshold": 0,
             "window_minutes": 0,
         }
-
+    
     # Pause state
     def is_paused(self) -> bool:
         """Check if bot is paused"""
         return self.state.get("paused", False)
-
+    
     def set_paused(self, paused: bool) -> None:
         """Set pause state"""
         self.state["paused"] = paused
         if not paused:
             self.clear_emergency_pause()
             self.clear_emergency_failures()
-
+    
     # Statistics
     def get_stats(self) -> Dict[str, Any]:
         """Get bot statistics"""
         return self.state.get("stats", {})
-
+    
     def increment_stat(self, stat_name: str) -> None:
         """Increment a statistic counter"""
         if "stats" not in self.state:
             self.state["stats"] = {}
-
+        
         current = self.state["stats"].get(stat_name, 0)
         self.state["stats"][stat_name] = current + 1
-
+    
     def get_approval_rate(self) -> float:
         """Calculate approval rate percentage"""
         stats = self.get_stats()
         approvals = stats.get("total_approvals", 0)
         skips = stats.get("total_skips", 0)
         total = approvals + skips
-
+        
         if total == 0:
             return 0.0
-
+        
         return (approvals / total) * 100

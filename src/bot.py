@@ -9,6 +9,7 @@ import re
 import copy
 import html
 import threading
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Optional, Dict, Any, List, Callable
@@ -32,7 +33,6 @@ class AdminMenuPendingInput:
     parser: str
     prompt: str
     rule_key: Optional[str] = None
-
 
 class RedditTelegramBot:
     """Main bot orchestrator"""
@@ -132,7 +132,7 @@ class RedditTelegramBot:
         "author_cooldown_enabled": "👤 Author cooldown",
         "skip_nsfw": "🔞 Skip NSFW",
     }
-
+    
     def __init__(
         self,
         config: Optional[Config] = None,
@@ -161,7 +161,10 @@ class RedditTelegramBot:
         }
         self._last_channel_post_message: Optional[Dict[str, Any]] = None
         self._admin_menu_pending_inputs: Dict[int, AdminMenuPendingInput] = {}
-
+        self._pending_media_cache_lock = threading.Lock()
+        self._pending_media_cache_key: Optional[str] = None
+        self._pending_media_cache_payload: Optional[Any] = None
+        
         # Initialize handlers (will be set up in start())
         self.telegram: Optional[TelegramHandler] = None
         self.reddit: Optional[RedditHandler] = None
@@ -170,6 +173,42 @@ class RedditTelegramBot:
         self.scheduler: Optional[Scheduler] = None
         self.commands: Optional[CommandHandler] = None
         self.traffic: Optional[TrafficService] = None
+
+    def _pending_media_key(self, post: Optional[Dict[str, Any]]) -> str:
+        """Return a stable key for the currently reviewed media payload."""
+        payload = post or {}
+        return "|".join(
+            (
+                str(payload.get("id") or "").strip(),
+                str(payload.get("type") or "").strip(),
+                str(payload.get("url") or "").strip(),
+            )
+        )
+
+    def _cache_pending_media(self, post: Dict[str, Any], media_payload: Any) -> None:
+        """Keep the downloaded pending media in memory until its review ends."""
+        key = self._pending_media_key(post)
+        if not key.strip("|") or media_payload is None:
+            return
+        with self._pending_media_cache_lock:
+            self._pending_media_cache_key = key
+            self._pending_media_cache_payload = media_payload
+
+    def _get_cached_pending_media(self, post: Dict[str, Any]) -> Optional[Any]:
+        """Return cached pending media only when it belongs to this exact post."""
+        key = self._pending_media_key(post)
+        with self._pending_media_cache_lock:
+            if key != self._pending_media_cache_key:
+                return None
+            return self._pending_media_cache_payload
+
+    def _clear_cached_pending_media(self, post: Optional[Dict[str, Any]] = None) -> None:
+        """Release cached review media, optionally only for a matching post."""
+        with self._pending_media_cache_lock:
+            if post is not None and self._pending_media_key(post) != self._pending_media_cache_key:
+                return
+            self._pending_media_cache_key = None
+            self._pending_media_cache_payload = None
 
     def _status_last_post_text(self) -> str:
         """Return a short summary of the last posted item."""
@@ -465,6 +504,41 @@ class RedditTelegramBot:
             daemon=True,
         ).start()
 
+    def _schedule_pending_action(
+        self,
+        action: str,
+        *,
+        actor: Optional[Dict[str, Any]] = None,
+    ) -> bool:
+        """Run a pending action outside the Telegram polling thread."""
+        if action not in {"approve", "skip", "queue", "reroll"}:
+            return False
+        if not self.state.has_pending() or self._posting_work_lock.locked():
+            return False
+
+        pending_snapshot = copy.deepcopy(self.state.get_pending())
+        actor_label = self._format_admin_actor(actor) if actor else "an admin"
+
+        def worker() -> None:
+            result = self._run_posting_work(
+                f"pending callback {action}",
+                lambda: self._execute_pending_action(action),
+                notify_busy=True,
+            )
+            if result and pending_snapshot:
+                self._notify_admin_pending_action(action, actor_label, pending_snapshot)
+            elif result is False and action == "approve":
+                self._send_admin_notice(
+                    "⚠️ The preview could not be posted. It was not sent as a file; check /errors for the exact cause."
+                )
+
+        threading.Thread(
+            target=worker,
+            name=f"autoposter-action-{action}-{int(time.time() * 1000)}",
+            daemon=True,
+        ).start()
+        return True
+
     def _persist_deferred_update_offset(self) -> None:
         """Persist Telegram update offset once the posting worker is idle."""
         if not self._update_offset_dirty:
@@ -493,7 +567,7 @@ class RedditTelegramBot:
         log("Telegram menu worker started", "DEBUG")
         while self.running and not self._telegram_update_stop.is_set():
             try:
-                self.process_telegram_updates(timeout=1)
+                self.process_telegram_updates(timeout=20)
                 self._persist_deferred_update_offset()
             except Exception as e:
                 log(f"Telegram menu worker error: {e}", "WARN")
@@ -580,19 +654,11 @@ class RedditTelegramBot:
             )
             return messages[action][0]
 
-        pending_snapshot = copy.deepcopy(self.state.get_pending()) if action in {"approve", "skip"} else None
-        result = self._run_posting_work(
-            f"Telegram menu action {action}",
-            lambda: self._execute_pending_action(action),
-        )
-        if result is None:
+        if not self._schedule_pending_action(action, actor=actor):
             return self._posting_busy_text()
-
-        if result and pending_snapshot and actor:
-            self._notify_admin_pending_action(action, self._format_admin_actor(actor), pending_snapshot)
-
-        success_message, failure_message = messages[action]
-        return success_message if result else failure_message
+        if action == "approve":
+            return "⏳ Posting started. The menu remains available while Telegram uploads the media."
+        return "⏳ Skip started. The next preview will be prepared automatically."
 
     def _menu_toggle_labels(self) -> Dict[str, str]:
         return {
@@ -821,7 +887,6 @@ class RedditTelegramBot:
             ],
         ]
         return self._admin_menu_home_text(notice), self.telegram.create_inline_keyboard(rows)
-
     def handle_admin_menu_callback(self, callback: Dict[str, Any]) -> None:
         """Handle an admin menu callback by editing the current menu message."""
         data = str(callback.get("data") or "")
@@ -836,6 +901,7 @@ class RedditTelegramBot:
         parts = data.split(":")
         text = ""
         keyboard: Dict[str, Any]
+
         try:
             if len(parts) >= 3 and parts[1] == "page":
                 text, keyboard = self._admin_menu_page("main")
@@ -1001,7 +1067,7 @@ class RedditTelegramBot:
             threshold=threshold,
             window_minutes=window_minutes,
         )
-
+ 
     def _activate_emergency_pause(
         self,
         *,
@@ -1177,7 +1243,12 @@ class RedditTelegramBot:
                     "INFO",
                 )
 
-        if not posts and parsed_posts and skip_nsfw and all(bool(p.get("nsfw", False)) for p in parsed_posts):
+        if (
+            not posts
+            and parsed_posts
+            and skip_nsfw
+            and all(bool(p.get("nsfw", False)) for p in parsed_posts)
+        ):
             log(
                 f"All parsed posts in r/{subreddit} are NSFW. Disable 'Skip NSFW content' in Settings to allow them.",
                 "INFO",
@@ -1335,26 +1406,30 @@ class RedditTelegramBot:
             )
 
         return [], parsed_count, used_age_fallback, fetch_limit_used
-
+    
     def initialize(self) -> bool:
         """Initialize all components"""
         log("Initializing bot components...", "DEBUG")
-
+        
         # Load config
         if not self._config_preloaded and not self.config.load():
             log("No configuration found, please run setup first", "ERROR")
             return False
-
+        
         # Validate config
         valid, error = self.config.validate()
         if not valid:
             log(f"Configuration error: {error}", "ERROR")
             return False
-
+        
         # Load state
         self.state.load(quiet=True)
         has_reddit_oauth = getattr(self.config, "has_reddit_oauth_credentials", None)
-        if callable(has_reddit_oauth) and not has_reddit_oauth() and self.state.get_reddit_backoff():
+        if (
+            callable(has_reddit_oauth)
+            and not has_reddit_oauth()
+            and self.state.get_reddit_backoff()
+        ):
             self.state.clear_reddit_backoff()
             self.state.save()
             log("Cleared persisted Reddit backoff because RSS fallback is enabled", "INFO")
@@ -1365,7 +1440,7 @@ class RedditTelegramBot:
                 f"Recovered {backfilled_signatures} content signatures from cached state",
                 "DEBUG",
             )
-
+        
         # Initialize handlers
         self.telegram = TelegramHandler(self.config.bot_token)
         self.reddit = RedditHandler(
@@ -1410,22 +1485,22 @@ class RedditTelegramBot:
                 "INFO",
             )
         return True
-
+    
     def bootstrap(self) -> bool:
         """Bootstrap bot (verify tokens, webhooks, etc.)"""
         log("Bootstrapping bot...", "DEBUG")
-
+        
         # Test bot token
         valid, username = self.telegram.test_bot_token()
         if not valid:
             log(f"Bot token check failed: {username}", "ERROR")
             return False
-
+        
         log(f"Bot token valid: @{username}", "SUCCESS")
-
+        
         # Delete webhook
         self.telegram.delete_webhook()
-
+        
         # Test admin messaging
         admin_ids = self.config.get_admin_user_ids()
         if not admin_ids:
@@ -1436,7 +1511,7 @@ class RedditTelegramBot:
             log(f"Cannot message admin: {error}", "ERROR")
             log("Make sure you've started a chat with the bot first!", "ERROR")
             return False
-
+        
         log("Admin messaging test successful", "SUCCESS")
 
         # Fail fast on permanent Reddit access problems instead of discovering them later in the main loop.
@@ -1488,23 +1563,23 @@ class RedditTelegramBot:
                 )
         except Exception as e:
             log(f"Could not configure bot command menu: {e}", "WARN")
-
+         
         # Test channel access (optional, non-blocking)
         channel = self.config.get_default_channel()
         if channel:
             # We can't easily test channel access without bot_id, skip for now
             log(f"Will post to channel: {channel}", "DEBUG")
-
+        
         log("Bootstrap complete", "SUCCESS")
         return True
-
+    
     def make_caption(self, post: Dict[str, Any]) -> str:
         """
         Generate caption for post based on caption mode.
-
+        
         Args:
             post: Post dictionary
-
+        
         Returns:
             Caption string
         """
@@ -1622,7 +1697,7 @@ class RedditTelegramBot:
             caption = f"{caption}\n{hashtag}"
 
         return caption[:1024]  # Telegram limit
-
+    
     def make_preview_caption(self, post: Dict[str, Any]) -> str:
         """
         Generate preview caption with metadata.
@@ -1655,9 +1730,13 @@ class RedditTelegramBot:
         if post.get("type") == "gallery":
             gallery_count = post.get("gallery_count")
             gallery_items = post.get("gallery_items")
-            has_deferred_album = isinstance(gallery_items, list) and any(
-                isinstance(item, dict) and str(item.get("source") or "") in {"imgur_album", "external_album"}
-                for item in gallery_items
+            has_deferred_album = (
+                isinstance(gallery_items, list)
+                and any(
+                    isinstance(item, dict)
+                    and str(item.get("source") or "") in {"imgur_album", "external_album"}
+                    for item in gallery_items
+                )
             )
             if not gallery_count and isinstance(gallery_items, list) and not has_deferred_album:
                 gallery_count = len(gallery_items)
@@ -1702,8 +1781,12 @@ class RedditTelegramBot:
             "aspect_ratio_max": float(getattr(self.config, "image_aspect_ratio_max", 5.00) or 5.00),
             "blur_filter_enabled": bool(getattr(self.config, "image_blur_filter_enabled", False)),
             "blur_score_min": float(getattr(self.config, "image_blur_score_min", 35.0) or 35.0),
-            "screenshot_filter_enabled": bool(getattr(self.config, "image_screenshot_filter_enabled", False)),
-            "text_heavy_filter_enabled": bool(getattr(self.config, "image_text_heavy_filter_enabled", False)),
+            "screenshot_filter_enabled": bool(
+                getattr(self.config, "image_screenshot_filter_enabled", False)
+            ),
+            "text_heavy_filter_enabled": bool(
+                getattr(self.config, "image_text_heavy_filter_enabled", False)
+            ),
             "text_heavy_max_edge_density": float(
                 getattr(self.config, "image_text_heavy_max_edge_density", 0.18) or 0.18
             ),
@@ -1740,127 +1823,146 @@ class RedditTelegramBot:
             return False, accepted, f"Only {len(accepted)} gallery item(s) passed; need {min_items}. {detail}"
 
         return True, accepted, ""
+    
+    def _prepare_preview_media(self, post: Dict[str, Any], media_payload: Any) -> Any:
+        """Create a Telegram-safe preview copy without changing final media quality."""
+        media_type = str(post.get("type") or "")
+        if media_type == "video":
+            return media_payload
+
+        def prepare_image(data: Any) -> bytes:
+            if not isinstance(data, (bytes, bytearray)) or not data:
+                raise ValueError("Preview image payload is empty")
+            success, prepared, error = self.media.compress_image_for_retry(
+                bytes(data),
+                target_mb=8,
+                max_dimension=2560,
+            )
+            if success and prepared:
+                return prepared
+            if self.telegram.looks_like_image(bytes(data)) and len(data) <= 9 * 1024 * 1024:
+                return bytes(data)
+            raise ValueError(error or "Image cannot be prepared as a Telegram photo")
+
+        if media_type == "gallery":
+            if not isinstance(media_payload, list) or len(media_payload) < 2:
+                raise ValueError("Gallery preview needs at least two media items")
+            prepared_items: List[Dict[str, Any]] = []
+            for item in media_payload[:10]:
+                if not isinstance(item, dict):
+                    raise ValueError("Gallery preview item is invalid")
+                prepared_item = dict(item)
+                prepared_item["bytes"] = prepare_image(item.get("bytes"))
+                prepared_items.append(prepared_item)
+            return prepared_items
+
+        return prepare_image(media_payload)
+
+    def _send_preview_to_one_admin(
+        self,
+        admin_id: int,
+        post: Dict[str, Any],
+        preview_media: Any,
+        caption: str,
+        keyboard: Dict[str, Any],
+    ) -> int:
+        """Send one bounded preview upload and return its actionable message ID."""
+        media_type = str(post.get("type") or "")
+        if media_type == "gallery":
+            self.telegram.send_media_group(
+                admin_id,
+                preview_media,
+                caption=caption,
+                disable_notification=True,
+                timeout_seconds=75,
+            )
+            result = self.telegram.send_message(
+                admin_id,
+                self._format_admin_message_html(
+                    f"🖼️ Gallery preview ready\n\n{len(preview_media)} item(s)."
+                ),
+                reply_markup=keyboard,
+                disable_notification=True,
+                parse_mode="HTML",
+            )
+        elif media_type == "image":
+            # Images stay photos. A failed photo upload is never converted into
+            # a document because that produces the wrong Telegram experience.
+            result = self.telegram.send_photo(
+                admin_id,
+                preview_media,
+                caption=caption,
+                reply_markup=keyboard,
+                disable_notification=True,
+                timeout_seconds=45,
+            )
+        elif media_type == "video":
+            result = self.telegram.send_video(
+                admin_id,
+                preview_media,
+                caption=caption,
+                reply_markup=keyboard,
+                disable_notification=True,
+                supports_streaming=True,
+                timeout_seconds=75,
+            )
+        else:
+            raise ValueError(f"Unsupported preview media type: {media_type or 'unknown'}")
+
+        message_id = result.get("result", {}).get("message_id")
+        if not isinstance(message_id, int):
+            raise ValueError("Telegram preview response has no message ID")
+        return message_id
 
     def send_preview_to_admin(self, post: Dict[str, Any], media_bytes: Any) -> Optional[int]:
-        """
-        Send preview to admin for approval.
-
-        Args:
-            post: Post dictionary
-            media_bytes: Downloaded media bytes
-
-        Returns:
-            Message ID of preview, or None if failed
-        """
-        caption = self.make_preview_caption(post)
-        keyboard = self.telegram.create_inline_keyboard(
-            [
-                [
-                    {"text": "Skip", "callback_data": "skip"},
-                    {"text": "Post Now", "callback_data": "approve"},
-                ],
-            ]
-        )
-
+        """Send optimized previews to all admins concurrently."""
         try:
             admin_ids = self.config.get_admin_user_ids()
             if not admin_ids:
                 raise ValueError("No admin user IDs configured")
-            first_message_id: Optional[int] = None
+
+            caption = self.make_preview_caption(post)
+            keyboard = self.telegram.create_inline_keyboard([
+                [
+                    {"text": "Skip", "callback_data": "skip"},
+                    {"text": "Post Now", "callback_data": "approve"},
+                ],
+            ])
+            preview_media = self._prepare_preview_media(post, media_bytes)
             preview_msg_ids: Dict[str, int] = {}
-            if post["type"] == "gallery":
-                if not isinstance(media_bytes, list) or len(media_bytes) < 2:
-                    raise ValueError("Gallery preview needs at least two media items")
-                delivered = False
-                for admin_id in admin_ids:
-                    try:
-                        self.telegram.send_media_group(
-                            admin_id,
-                            media_bytes,
-                            caption=caption,
-                            disable_notification=True,
-                        )
-                        result = self.telegram.send_message(
-                            admin_id,
-                            self._format_admin_message_html(f"🖼️ Gallery preview ready\n\n{len(media_bytes)} item(s)."),
-                            reply_markup=keyboard,
-                            disable_notification=True,
-                            parse_mode="HTML",
-                        )
-                        delivered = True
-                        msg_id = result["result"]["message_id"]
-                        preview_msg_ids[str(admin_id)] = msg_id
-                        if first_message_id is None:
-                            first_message_id = msg_id
-                    except Exception as e:
-                        log(f"Failed to send gallery preview to admin {admin_id}: {e}", "WARN")
-                post["preview_msg_ids"] = preview_msg_ids
-                return first_message_id if delivered else None
 
-            if post["type"] == "image":
-                delivered = False
-                for admin_id in admin_ids:
+            with ThreadPoolExecutor(
+                max_workers=min(4, len(admin_ids)),
+                thread_name_prefix="admin-preview",
+            ) as executor:
+                futures = {
+                    executor.submit(
+                        self._send_preview_to_one_admin,
+                        int(admin_id),
+                        post,
+                        preview_media,
+                        caption,
+                        keyboard,
+                    ): int(admin_id)
+                    for admin_id in admin_ids
+                }
+                for future in as_completed(futures):
+                    admin_id = futures[future]
                     try:
-                        if self.telegram.looks_like_image(media_bytes):
-                            try:
-                                result = self.telegram.send_photo(
-                                    admin_id,
-                                    media_bytes,
-                                    caption=caption,
-                                    reply_markup=keyboard,
-                                    disable_notification=True,
-                                )
-                            except Exception as e:
-                                log(f"sendPhoto failed for admin {admin_id}, trying document: {e}", "WARN")
-                                result = self.telegram.send_document(
-                                    admin_id,
-                                    media_bytes,
-                                    filename="preview.jpg",
-                                    caption=caption,
-                                    reply_markup=keyboard,
-                                    disable_notification=True,
-                                )
-                        else:
-                            result = self.telegram.send_document(
-                                admin_id,
-                                media_bytes,
-                                filename="preview.jpg",
-                                caption=caption,
-                                reply_markup=keyboard,
-                                disable_notification=True,
-                            )
-                        delivered = True
-                        msg_id = result["result"]["message_id"]
-                        preview_msg_ids[str(admin_id)] = msg_id
-                        if first_message_id is None:
-                            first_message_id = msg_id
+                        preview_msg_ids[str(admin_id)] = future.result()
                     except Exception as e:
-                        log(f"Failed to send image preview to admin {admin_id}: {e}", "WARN")
-                post["preview_msg_ids"] = preview_msg_ids
-                return first_message_id if delivered else None
-
-            else:  # video
-                delivered = False
-                for admin_id in admin_ids:
-                    try:
-                        result = self.telegram.send_video(
-                            admin_id,
-                            media_bytes,
-                            caption=caption,
-                            reply_markup=keyboard,
-                            disable_notification=True,
-                            supports_streaming=True,
+                        log(
+                            f"Failed to send {post.get('type', 'media')} preview "
+                            f"to admin {admin_id}: {e}",
+                            "WARN",
                         )
-                        delivered = True
-                        msg_id = result["result"]["message_id"]
-                        preview_msg_ids[str(admin_id)] = msg_id
-                        if first_message_id is None:
-                            first_message_id = msg_id
-                    except Exception as e:
-                        log(f"Failed to send video preview to admin {admin_id}: {e}", "WARN")
-                post["preview_msg_ids"] = preview_msg_ids
-                return first_message_id if delivered else None
 
+            post["preview_msg_ids"] = preview_msg_ids
+            for admin_id in admin_ids:
+                message_id = preview_msg_ids.get(str(admin_id))
+                if isinstance(message_id, int):
+                    return message_id
+            raise RuntimeError("Telegram did not deliver the preview to any administrator")
         except Exception as e:
             log(f"Failed to send preview to admin: {e}", "ERROR")
             self._record_emergency_failure("telegram", f"admin preview failed: {e}")
@@ -1927,15 +2029,15 @@ class RedditTelegramBot:
             log(f"Added random reaction {reaction_name} to post {message_id}", "DEBUG")
         except Exception as e:
             log(f"Could not add random reaction to post {message_id}: {e}", "WARN")
-
+    
     def post_to_channel(self, post: Dict[str, Any], media_bytes: Any) -> bool:
         """
         Post media to channel.
-
+        
         Args:
             post: Post dictionary
             media_bytes: Downloaded media bytes
-
+        
         Returns:
             True if successful
         """
@@ -1944,20 +2046,24 @@ class RedditTelegramBot:
             log("No channel configured", "ERROR")
             self._record_emergency_failure("telegram", "no channel configured")
             return False
-
+        
         caption = self.make_caption(post)
         self._last_channel_post_message = None
-
+        
         # Add Reddit link button if enabled
         reply_markup = None
         if self.config.add_reddit_link_button and post.get("permalink"):
             reddit_url = f"https://reddit.com{post['permalink']}"
-            reply_markup = self.telegram.create_inline_keyboard([[{"text": "View on Reddit", "url": reddit_url}]])
-
+            reply_markup = self.telegram.create_inline_keyboard([
+                [{"text": "View on Reddit", "url": reddit_url}]
+            ])
+        
         has_spoiler = bool(getattr(self.config, "spoiler_posts_enabled", False))
         recovery_enabled = self._auto_recovery_enabled()
         retry_count = (
-            max(0, int(getattr(self.config, "auto_recovery_upload_retries", 2) or 0)) if recovery_enabled else 0
+            max(0, int(getattr(self.config, "auto_recovery_upload_retries", 2) or 0))
+            if recovery_enabled
+            else 0
         )
         max_attempts = 1 + min(5, retry_count)
         retry_delay = max(
@@ -2064,8 +2170,12 @@ class RedditTelegramBot:
                 min_items=getattr(self.config, "min_gallery_items", 2),
             )
 
-        is_reddit_video = post["type"] == "video" and (
-            url_matches_domain(post["url"], "v.redd.it") or url_matches_domain(post["url"], "reddit.com")
+        is_reddit_video = (
+            post["type"] == "video" and
+            (
+                url_matches_domain(post["url"], "v.redd.it")
+                or url_matches_domain(post["url"], "reddit.com")
+            )
         )
 
         if is_reddit_video:
@@ -2394,15 +2504,13 @@ class RedditTelegramBot:
         self.state.increment_stat("total_posts")
         self.state.increment_stat("total_approvals")
         self.state.increment_daily_posts(self._local_date_key())
-        self.state.add_to_history(
-            {
-                "id": post["id"],
-                "subreddit": post["subreddit"],
-                "type": post["type"],
-                "gallery_count": post.get("gallery_count"),
-                "timestamp": now_utc().isoformat(),
-            }
-        )
+        self.state.add_to_history({
+            "id": post["id"],
+            "subreddit": post["subreddit"],
+            "type": post["type"],
+            "gallery_count": post.get("gallery_count"),
+            "timestamp": now_utc().isoformat(),
+        })
         self.state.record_author_post(post)
         message = self._last_channel_post_message if isinstance(self._last_channel_post_message, dict) else {}
         message_id = message.get("message_id")
@@ -2433,6 +2541,7 @@ class RedditTelegramBot:
 
         queue_count = self.state.get_post_queue_count()
         self._remove_preview_keyboard(pending)
+        self._clear_cached_pending_media(pending)
         self.state.clear_pending()
         self.state.save()
 
@@ -2531,7 +2640,7 @@ class RedditTelegramBot:
 
         self.state.save()
         return success
-
+    
     def pick_candidate(
         self,
         extra_seen_ids: Optional[set[str]] = None,
@@ -2574,13 +2683,23 @@ class RedditTelegramBot:
             | (extra_seen_urls or set())
         )
         seen_signatures = (
-            self.state.get_blocked_signatures() | self.state.get_queued_signatures() | (extra_seen_signatures or set())
+            self.state.get_blocked_signatures()
+            | self.state.get_queued_signatures()
+            | (extra_seen_signatures or set())
         )
         collected_signatures: set[str] = set()
-        duplicate_crosspost_blocking = bool(getattr(self.config, "duplicate_crosspost_blocking", True))
-        title_similarity_enabled = bool(getattr(self.config, "duplicate_title_similarity_enabled", True))
-        title_similarity_threshold = float(getattr(self.config, "duplicate_title_similarity_threshold", 0.88) or 0.88)
-        title_similarity_limit = int(getattr(self.config, "duplicate_title_similarity_history_limit", 500) or 500)
+        duplicate_crosspost_blocking = bool(
+            getattr(self.config, "duplicate_crosspost_blocking", True)
+        )
+        title_similarity_enabled = bool(
+            getattr(self.config, "duplicate_title_similarity_enabled", True)
+        )
+        title_similarity_threshold = float(
+            getattr(self.config, "duplicate_title_similarity_threshold", 0.88) or 0.88
+        )
+        title_similarity_limit = int(
+            getattr(self.config, "duplicate_title_similarity_history_limit", 500) or 500
+        )
         author_cooldown_enabled = bool(getattr(self.config, "author_cooldown_enabled", False))
         author_cooldown_hours = int(getattr(self.config, "author_cooldown_hours", 24) or 0)
 
@@ -2739,7 +2858,9 @@ class RedditTelegramBot:
                     rule = self.config.get_effective_subreddit_rule(subreddit)
                     media_type_rule = str(rule.get("media_type", "any") or "any")
                     source_preferred_type = (
-                        "video" if media_preference == "video" and media_type_rule not in {"image", "gallery"} else None
+                        "video"
+                        if media_preference == "video" and media_type_rule not in {"image", "gallery"}
+                        else None
                     )
                     fetched_posts, fetched_count, used_age_fallback, fetch_limit_used = (
                         self._fetch_subreddit_candidates(
@@ -2769,14 +2890,11 @@ class RedditTelegramBot:
 
                     # Cache fetched candidates before the second-pass uniqueness filter so
                     # later preview attempts do not starve themselves on a shrinking cache.
-                    self.state.set_cache(
-                        cache_key,
-                        {
-                            "ts_utc": now_utc().isoformat(),
-                            "raw_posts": fetched_posts,
-                            "posts": fetched_posts,
-                        },
-                    )
+                    self.state.set_cache(cache_key, {
+                        "ts_utc": now_utc().isoformat(),
+                        "raw_posts": fetched_posts,
+                        "posts": fetched_posts,
+                    })
 
                     all_posts.extend(posts)
 
@@ -2839,7 +2957,6 @@ class RedditTelegramBot:
                         if self.state.is_paused():
                             return None
                         import traceback
-
                         traceback.print_exc()
 
             except Exception as e:
@@ -2851,7 +2968,6 @@ class RedditTelegramBot:
                 if self.state.is_paused():
                     return None
                 import traceback
-
                 traceback.print_exc()
 
         log(f"Total posts collected: {len(all_posts)}", "DEBUG")
@@ -2916,7 +3032,7 @@ class RedditTelegramBot:
             self._record_emergency_failure("empty_feed", "no post selected after filtering")
 
         return post
-
+    
     def create_pending_approval(
         self,
         *,
@@ -2927,7 +3043,7 @@ class RedditTelegramBot:
     ) -> bool:
         """
         Create a pending approval item.
-
+        
         Returns:
             True if successful
         """
@@ -2936,10 +3052,14 @@ class RedditTelegramBot:
 
         # Check rate limit
         preview_times = self.state.get_preview_times()
-        if self.scheduler.should_rate_limit_previews(preview_times, self.config.max_previews_per_10min, 10):
+        if self.scheduler.should_rate_limit_previews(
+            preview_times,
+            self.config.max_previews_per_10min,
+            10
+        ):
             log("Preview rate limit exceeded, waiting", "WARN")
             return False
-
+        
         # Clean old preview times
         cleaned = self.scheduler.clean_old_preview_times(preview_times, 10)
         self.state.set_preview_times(cleaned)
@@ -3023,7 +3143,7 @@ class RedditTelegramBot:
                 if self.state.is_paused():
                     return False
                 continue
-
+             
             # Validate image quality if image or gallery
             if post["type"] == "gallery":
                 if not isinstance(media_bytes, list):
@@ -3061,7 +3181,7 @@ class RedditTelegramBot:
                         force=True,
                     )
                     continue
-
+             
             # Send preview
             msg_id = self.send_preview_to_admin(post, media_bytes)
             if not msg_id:
@@ -3078,10 +3198,10 @@ class RedditTelegramBot:
                 if self.state.is_paused():
                     return False
                 continue
-
+             
             # Create pending item
             deadline = self.scheduler.get_approval_deadline()
-
+            
             pending = {
                 "id": post["id"],
                 "subreddit": post["subreddit"],
@@ -3109,12 +3229,13 @@ class RedditTelegramBot:
                 )
             elif post.get("type") == "video" and isinstance(post.get("video_info"), dict):
                 pending["video_info"] = dict(post["video_info"])
-
+            
             self.state.set_pending(pending)
+            self._cache_pending_media(pending, media_bytes)
             self.state.add_preview_time(now_utc().isoformat())
             self.state.set_last_tick(now_utc().isoformat())
             self.state.save()
-
+             
             log(f"Pending approval created, auto-post at {deadline.isoformat()}", "SUCCESS")
             auto_mins = max(0, int((deadline - now_utc()).total_seconds() / 60))
             self._status_update(
@@ -3136,18 +3257,18 @@ class RedditTelegramBot:
             emergency_category="empty_feed",
         )
         return False
-
+    
     def approve_pending(self) -> bool:
         """
         Approve and post the pending item.
-
+        
         Returns:
             True if successful
         """
         pending = self.state.get_pending()
         if not pending:
             return False
-
+        
         log(f"Approving pending: {pending['id']}")
         self._status_update(
             step="Posting",
@@ -3159,9 +3280,13 @@ class RedditTelegramBot:
             force=True,
         )
 
-        # Download media again (could be expired from cache)
-        success, media_bytes, error = self._download_media_for_post(pending)
-
+        media_bytes = self._get_cached_pending_media(pending)
+        if media_bytes is None:
+            success, media_bytes, error = self._download_media_for_post(pending)
+        else:
+            success, error = True, None
+            log(f"Reusing downloaded media for pending post {pending['id']}", "DEBUG")
+        
         if not success:
             log(f"Download failed during approval: {error}", "ERROR")
             self._record_emergency_failure(
@@ -3176,6 +3301,7 @@ class RedditTelegramBot:
                 pending.get("crosspost_parent", ""),
                 post=pending,
             )
+            self._clear_cached_pending_media(pending)
             self.state.clear_pending()
             self.state.save()
             err_short = (error or "")[:80]
@@ -3189,10 +3315,10 @@ class RedditTelegramBot:
                 force=True,
             )
             return False
-
+        
         # Post to channel
         success = self.post_to_channel(pending, media_bytes)
-
+        
         if success:
             self._record_successful_channel_post(pending)
             self._status_update(
@@ -3223,29 +3349,29 @@ class RedditTelegramBot:
                 level="ERROR",
                 force=True,
             )
-
+        
         # Clear pending
-
+        
         self._remove_preview_keyboard(pending)
-
+        self._clear_cached_pending_media(pending)
         self.state.clear_pending()
         self.state.save()
-
+        
         return success
-
+    
     def skip_pending(self) -> bool:
         """
         Skip the pending item.
-
+        
         Returns:
             True if successful
         """
         pending = self.state.get_pending()
         if not pending:
             return False
-
+        
         log(f"Skipping pending: {pending['id']}")
-
+        
         # Mark as skipped (also marks seen + seen media)
         self._mark_pending_skipped(pending)
         self._status_update(
@@ -3257,12 +3383,12 @@ class RedditTelegramBot:
             level="INFO",
             force=True,
         )
-
+        
         self._remove_preview_keyboard(pending)
-
+        self._clear_cached_pending_media(pending)
         self.state.clear_pending()
         self.state.save()
-
+        
         cooldown = random.uniform(1.0, 2.5)
         log(f"Skip cooldown: {cooldown:.1f}s", "DEBUG")
         self._send_admin_notice("⏭️ Preview skipped. Finding the next one...")
@@ -3303,6 +3429,7 @@ class RedditTelegramBot:
         )
 
         self._remove_preview_keyboard(pending)
+        self._clear_cached_pending_media(pending)
         self.state.clear_pending()
         self.state.save()
         self._send_admin_notice("Re-rolling preview...")
@@ -3331,6 +3458,7 @@ class RedditTelegramBot:
         added = self.state.block_author(author)
         self._mark_pending_skipped(pending)
         self._remove_preview_keyboard(pending)
+        self._clear_cached_pending_media(pending)
         self.state.clear_pending()
         self.state.save()
 
@@ -3367,6 +3495,7 @@ class RedditTelegramBot:
         added = self.state.block_subreddit(subreddit)
         self._mark_pending_skipped(pending)
         self._remove_preview_keyboard(pending)
+        self._clear_cached_pending_media(pending)
         self.state.clear_pending()
         self.state.save()
 
@@ -3403,11 +3532,14 @@ class RedditTelegramBot:
         added = self.state.block_title_keyword(keyword)
         self._mark_pending_skipped(pending)
         self._remove_preview_keyboard(pending)
+        self._clear_cached_pending_media(pending)
         self.state.clear_pending()
         self.state.save()
 
         action = "Blocked" if added else "Already blocked"
-        self._send_admin_notice(f"{action} title keyword '{keyword}'. Looking for the next preview.")
+        self._send_admin_notice(
+            f"{action} title keyword '{keyword}'. Looking for the next preview."
+        )
         self._status_update(
             step="Blocked title",
             source=f"r/{pending.get('subreddit', '?')}",
@@ -3424,7 +3556,7 @@ class RedditTelegramBot:
             no_result_notice="No next preview found after applying the title block.",
         )
         return True
-
+    
     def process_telegram_updates(self, timeout: int = 20) -> None:
         """Process Telegram updates (button clicks, commands)"""
         if not self.telegram:
@@ -3479,28 +3611,33 @@ class RedditTelegramBot:
         if self.state.update_post_analytics_from_telegram_message(message):
             message_id = message.get("message_id", "?")
             log(f"Updated performance analytics for channel post {message_id}", "DEBUG")
-
+    
     def handle_callback_query(self, callback: Dict[str, Any]) -> None:
         """Handle callback query from button press"""
         callback_id = callback.get("id")
         data = callback.get("data")
         from_user = callback.get("from", {})
         from_id = from_user.get("id")
-
-        # Answer callback
-        if callback_id:
-            self.telegram.answer_callback_query(callback_id)
-
+        
         # Security check: only configured admin users can press buttons
         if not self.config.is_admin_user(from_id):
+            if callback_id:
+                self.telegram.answer_callback_query(callback_id, text="This control is admin-only.")
             log(f"Ignoring callback from non-admin: {from_id}", "WARN")
             return
 
         if isinstance(data, str) and data.startswith("menu:"):
+            if callback_id:
+                self.telegram.answer_callback_query(callback_id)
             self.handle_admin_menu_callback(callback)
             return
-
+        
         if not self.state.has_pending():
+            if callback_id:
+                self.telegram.answer_callback_query(
+                    callback_id,
+                    text="This preview is no longer active.",
+                )
             log("Callback received but no pending item")
             return
 
@@ -3511,22 +3648,23 @@ class RedditTelegramBot:
 
         if data in pending_actions:
             log(pending_actions[data])
-            pending_snapshot = copy.deepcopy(self.state.get_pending())
-            actor_label = self._format_admin_actor(from_user)
-            result = self._run_posting_work(
-                f"pending callback {data}",
-                lambda: self._execute_pending_action(str(data)),
-                notify_busy=True,
-            )
-            if result and pending_snapshot:
-                self._notify_admin_pending_action(str(data), actor_label, pending_snapshot)
-            if result is None and callback_id:
+            scheduled = self._schedule_pending_action(str(data), actor=from_user)
+            if callback_id:
                 self.telegram.answer_callback_query(
                     callback_id,
-                    text="Busy searching or posting. Try again shortly.",
+                    text=(
+                        "Posting started."
+                        if scheduled and data == "approve"
+                        else "Preparing the next preview."
+                        if scheduled
+                        else "Busy searching or posting. Try again shortly."
+                    ),
                 )
             return
 
+        if callback_id:
+            self.telegram.answer_callback_query(callback_id)
+    
     def _handle_command_message(self, message: Dict[str, Any]) -> None:
         """Handle slash commands sent in Telegram chats."""
         chat = message.get("chat", {})
@@ -3559,7 +3697,7 @@ class RedditTelegramBot:
             return
 
         response = self.commands.process_command(text, is_admin=is_admin)
-
+        
         if response:
             try:
                 reply_markup = None
@@ -3614,7 +3752,9 @@ class RedditTelegramBot:
         except Exception as e:
             self.telegram.send_message(
                 chat_id,
-                self._format_admin_message_html(f"⚠️ Could not save that value.\n\n{e}\n\n{pending.prompt}"),
+                self._format_admin_message_html(
+                    f"⚠️ Could not save that value.\n\n{e}\n\n{pending.prompt}"
+                ),
                 parse_mode="HTML",
             )
             return True
@@ -3634,15 +3774,15 @@ class RedditTelegramBot:
             return
 
         self._handle_command_message(message)
-
+    
     def check_auto_approve(self) -> None:
         """Check if pending item should auto-approve"""
         if not self.state.has_pending():
             return
-
+        
         pending = self.state.get_pending()
         deadline = pending.get("deadline_utc")
-
+        
         if self.scheduler.has_approval_expired(deadline):
             log("Auto-approval deadline reached")
             self._run_posting_work("auto approval", self.approve_pending)
@@ -3700,6 +3840,7 @@ class RedditTelegramBot:
         )
         self._mark_pending_skipped(pending)
         self._remove_preview_keyboard(pending)
+        self._clear_cached_pending_media(pending)
         self.state.clear_pending()
         self.state.set_last_tick(now.isoformat())
         self.state.save()
@@ -3709,13 +3850,13 @@ class RedditTelegramBot:
             f"Reason: pending for {minutes_text} minute(s) past recovery reference."
         )
         return True
-
+    
     def should_create_next_post(self) -> bool:
         """Check if we should create next post"""
         # Don't create if already pending
         if self.state.has_pending():
             return False
-
+        
         # Don't create if paused
         if self.state.is_paused():
             return False
@@ -3725,26 +3866,28 @@ class RedditTelegramBot:
         # Don't fetch fresh Reddit candidates while Reddit is rate-limiting or cooling down.
         if not has_queue and self._is_reddit_backoff_active(log_remaining=False):
             return False
-
+        
         # Check active hours
         if not self.scheduler.is_within_active_hours():
             return False
-
+        
         # Check daily limit
-        if self.scheduler.has_reached_daily_limit(self.state.get_daily_posts_count(self._local_date_key())):
+        if self.scheduler.has_reached_daily_limit(
+            self.state.get_daily_posts_count(self._local_date_key())
+        ):
             log("Daily post limit reached")
             return False
-
+        
         # Check time interval
         last_tick = self.state.get_last_tick()
         return self.scheduler.should_create_next_post(last_tick)
-
+    
     def run(self) -> None:
         """Main bot loop"""
         if not self.initialize():
             log("Failed to initialize bot", "ERROR")
             return
-
+        
         if not self.bootstrap():
             log("Failed to bootstrap bot", "ERROR")
             return
@@ -3771,7 +3914,7 @@ class RedditTelegramBot:
             self._run_posting_work("first preview creation", self.create_pending_approval)
         elif self.state.has_queued_posts():
             log(f"{self.state.get_post_queue_count()} approved queued post(s) ready for schedule", "INFO")
-
+        
         try:
             while self.running:
                 try:
@@ -3780,7 +3923,7 @@ class RedditTelegramBot:
                     # Recover or auto-approve stale pending previews.
                     if not self._posting_work_lock.locked() and not self.recover_stuck_pending():
                         self.check_auto_approve()
-
+                    
                     # Create next post if needed
                     if not self._posting_work_lock.locked() and self.should_create_next_post():
                         log("Time to create next post", "DEBUG")
@@ -3791,7 +3934,7 @@ class RedditTelegramBot:
 
                     # Periodic live status line (rate-limited)
                     self._log_status()
-
+                     
                 except Exception as e:
                     log(f"Error in main loop: {e}", "ERROR")
                     try:
@@ -3799,21 +3942,24 @@ class RedditTelegramBot:
                         self.state.save()
                     except Exception:
                         pass
-
+                
                 # Sleep
                 time.sleep(2)
-
+        
         except KeyboardInterrupt:
             log("\nStopping bot...")
             self.stop()
-
+    
     def stop(self) -> None:
         """Stop the bot gracefully"""
         self.running = False
         self._telegram_update_stop.set()
+        self._clear_cached_pending_media()
         thread = self._telegram_update_thread
         if thread and thread.is_alive() and thread is not threading.current_thread():
             thread.join(timeout=5)
         self._persist_deferred_update_offset()
         self.state.save()
         log("Bot stopped, state saved", "SUCCESS")
+
+

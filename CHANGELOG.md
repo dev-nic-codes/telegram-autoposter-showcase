@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-08-24
+
+- Synchronized the repository with the production runtime.
+- Kept Telegram image previews as photos instead of file attachments.
+- Sent previews to multiple administrators concurrently with bounded timeouts.
+- Reused downloaded pending media during approval instead of downloading it twice.
+- Moved approval uploads off the Telegram polling thread so menus remain responsive.
+- Treated normal long-poll read timeouts as empty update batches rather than failures.
+- Removed duplicate and unreachable admin-menu implementations.
+- Expanded reliability tests and repaired the installation doctor for the current configuration API.
+
 ## 2026-08-12
 
 - Published the complete application source and test suite.

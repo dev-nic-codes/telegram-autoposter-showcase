@@ -333,7 +333,9 @@ def _create_config_backup_archive(
     backup_dir = backup_dir or CONFIG_BACKUP_DIR
     os.makedirs(backup_dir, exist_ok=True)
     safe_label = _safe_filename_part(label)
-    archive_path = _next_available_path(os.path.join(backup_dir, f"{_timestamp_slug()}-{safe_label}.zip"))
+    archive_path = _next_available_path(
+        os.path.join(backup_dir, f"{_timestamp_slug()}-{safe_label}.zip")
+    )
 
     files: List[Tuple[str, str]] = []
     if os.path.exists(CONFIG_PATH):
@@ -373,7 +375,11 @@ def _list_config_backups(backup_dir: Optional[str] = None) -> List[str]:
     backup_dir = backup_dir or CONFIG_BACKUP_DIR
     if not os.path.isdir(backup_dir):
         return []
-    paths = [os.path.join(backup_dir, name) for name in os.listdir(backup_dir) if name.lower().endswith(".zip")]
+    paths = [
+        os.path.join(backup_dir, name)
+        for name in os.listdir(backup_dir)
+        if name.lower().endswith(".zip")
+    ]
     return sorted(paths, key=lambda path: os.path.getmtime(path), reverse=True)
 
 
@@ -385,7 +391,9 @@ def _describe_config_backup(path: str) -> str:
             metadata = {}
             if "metadata.json" in archive.namelist():
                 metadata = json.loads(archive.read("metadata.json").decode("utf-8"))
-            files = metadata.get("files") or [item for item in archive.namelist() if _is_allowed_backup_member(item)]
+            files = metadata.get("files") or [
+                item for item in archive.namelist() if _is_allowed_backup_member(item)
+            ]
             created = str(metadata.get("created_at_utc") or "").replace("T", " ")[:19]
             label = str(metadata.get("label") or "").strip()
             label_part = f" | {label}" if label else ""
@@ -402,9 +410,13 @@ def _restore_config_backup_archive(path: str) -> List[str]:
     restored: List[str] = []
     with zipfile.ZipFile(path, "r") as archive:
         member_map = {
-            _normalize_archive_name(name): name for name in archive.namelist() if _normalize_archive_name(name)
+            _normalize_archive_name(name): name
+            for name in archive.namelist()
+            if _normalize_archive_name(name)
         }
-        allowed_names = sorted({name for name in member_map if _is_allowed_backup_member(name)})
+        allowed_names = sorted(
+            {name for name in member_map if _is_allowed_backup_member(name)}
+        )
         if "config.json" not in allowed_names:
             raise ValueError("Backup does not contain config.json.")
 
@@ -448,7 +460,9 @@ def _export_redacted_config(backup_dir: Optional[str] = None) -> str:
         raise ValueError("config.json is not a JSON object.")
 
     redacted = {key: _redact_config_value(key, value) for key, value in data.items()}
-    export_path = _next_available_path(os.path.join(backup_dir, f"{_timestamp_slug()}-config-export-redacted.json"))
+    export_path = _next_available_path(
+        os.path.join(backup_dir, f"{_timestamp_slug()}-config-export-redacted.json")
+    )
     with open(export_path, "w", encoding="utf-8") as target:
         json.dump(redacted, target, indent=2, ensure_ascii=False)
     return export_path
@@ -631,9 +645,15 @@ def _primary_bot_entry_from_single_config(cfg: Config) -> Dict[str, Any]:
         "subreddits": list(cfg.subreddits),
         "spoiler_posts_enabled": bool(getattr(cfg, "spoiler_posts_enabled", False)),
         "emergency_pause_enabled": bool(getattr(cfg, "emergency_pause_enabled", True)),
-        "emergency_pause_window_minutes": int(getattr(cfg, "emergency_pause_window_minutes", 30) or 30),
-        "emergency_pause_thresholds": dict(getattr(cfg, "emergency_pause_thresholds", {}) or {}),
-        "emergency_pause_notify_admin": bool(getattr(cfg, "emergency_pause_notify_admin", True)),
+        "emergency_pause_window_minutes": int(
+            getattr(cfg, "emergency_pause_window_minutes", 30) or 30
+        ),
+        "emergency_pause_thresholds": dict(
+            getattr(cfg, "emergency_pause_thresholds", {}) or {}
+        ),
+        "emergency_pause_notify_admin": bool(
+            getattr(cfg, "emergency_pause_notify_admin", True)
+        ),
     }
 
 
@@ -923,7 +943,9 @@ def image_quality_summary(cfg: Config) -> str:
     if getattr(cfg, "image_screenshot_filter_enabled", False):
         extras.append("no screenshots")
     if getattr(cfg, "image_text_heavy_filter_enabled", False):
-        extras.append(f"text <= {float(getattr(cfg, 'image_text_heavy_max_edge_density', 0.18) or 0.18):.2f}")
+        extras.append(
+            f"text <= {float(getattr(cfg, 'image_text_heavy_max_edge_density', 0.18) or 0.18):.2f}"
+        )
     extra_text = " | " + ", ".join(extras) if extras else ""
     return f"{size_text} | ratio {ratio_min:g}-{ratio_max:g}{extra_text}"
 
@@ -982,26 +1004,40 @@ def render_menu(
         else:
             spoiler_text = "Mixed"
 
-        reaction_flags = {bool(getattr(entry["config"], "auto_reactions_enabled", True)) for entry in entries}
+        reaction_flags = {
+            bool(getattr(entry["config"], "auto_reactions_enabled", True))
+            for entry in entries
+        }
         if len(reaction_flags) == 1 and entries:
             reactions_text = "On" if next(iter(reaction_flags)) else "Off"
         else:
             reactions_text = "Mixed"
 
-        scoring_flags = {bool(getattr(entry["config"], "smart_scoring_enabled", True)) for entry in entries}
+        scoring_flags = {
+            bool(getattr(entry["config"], "smart_scoring_enabled", True))
+            for entry in entries
+        }
         if len(scoring_flags) == 1 and entries:
             scoring_text = "On" if next(iter(scoring_flags)) else "Off"
         else:
             scoring_text = "Mixed"
 
-        weekly_flags = {bool(getattr(entry["config"], "weekly_schedule_enabled", False)) for entry in entries}
+        weekly_flags = {
+            bool(getattr(entry["config"], "weekly_schedule_enabled", False))
+            for entry in entries
+        }
         if len(weekly_flags) == 1 and entries:
             weekly_text = "On" if next(iter(weekly_flags)) else "Off"
         else:
             weekly_text = "Mixed"
 
-        emergency_flags = {bool(getattr(entry["config"], "emergency_pause_enabled", True)) for entry in entries}
-        active_emergency_count = sum(1 for entry in entries if entry["state"].get_emergency_pause())
+        emergency_flags = {
+            bool(getattr(entry["config"], "emergency_pause_enabled", True))
+            for entry in entries
+        }
+        active_emergency_count = sum(
+            1 for entry in entries if entry["state"].get_emergency_pause()
+        )
         if active_emergency_count:
             emergency_text = f"{active_emergency_count} active"
         elif len(emergency_flags) == 1 and entries:
@@ -1035,7 +1071,10 @@ def render_menu(
         else:
             video_text = "Mixed"
 
-        domain_flags = {bool(getattr(entry["config"], "domain_downloaders_enabled", True)) for entry in entries}
+        domain_flags = {
+            bool(getattr(entry["config"], "domain_downloaders_enabled", True))
+            for entry in entries
+        }
         if len(domain_flags) == 1 and entries:
             domain_text = "On" if next(iter(domain_flags)) else "Off"
         else:
@@ -1075,9 +1114,7 @@ def render_menu(
     reactions_colored = colorize(reactions_text, BOLD, FG_CYAN)
     scoring_colored = colorize(scoring_text, BOLD, FG_CYAN)
     weekly_colored = colorize(weekly_text, BOLD, FG_CYAN)
-    emergency_colored = colorize(
-        emergency_text, BOLD, FG_RED if "Paused" in emergency_text or "active" in emergency_text else FG_CYAN
-    )
+    emergency_colored = colorize(emergency_text, BOLD, FG_RED if "Paused" in emergency_text or "active" in emergency_text else FG_CYAN)
     dashboard_colored = colorize(dashboard_text, BOLD, FG_CYAN)
     gallery_colored = colorize(gallery_text, BOLD, FG_CYAN)
     image_quality_colored = colorize(image_quality_text, BOLD, FG_CYAN)
@@ -1094,7 +1131,6 @@ def render_menu(
     def strip_ansi(text: str) -> str:
         """Remove ANSI escape sequences so padding aligns visually."""
         import re
-
         return re.sub(r"\x1b\[[0-9;]*m", "", text or "")
 
     def display_width(text: str) -> int:
@@ -1110,7 +1146,11 @@ def render_menu(
             code = ord(ch)
             east_asian = unicodedata.east_asian_width(ch)
             is_wide = east_asian in {"W", "F"}
-            is_emoji = 0x1F300 <= code <= 0x1FAFF or 0x2600 <= code <= 0x27BF or 0xFE00 <= code <= 0xFE0F
+            is_emoji = (
+                0x1F300 <= code <= 0x1FAFF
+                or 0x2600 <= code <= 0x27BF
+                or 0xFE00 <= code <= 0xFE0F
+            )
             total += 2 if (is_wide or is_emoji) else 1
         return total
 
@@ -1206,7 +1246,6 @@ def render_menu(
     print(colorize(border("="), BOLD, FG_MAGENTA))
     print()
 
-
 def list_subreddits(cfg: Config) -> None:
     """Print configured subreddits."""
     if cfg.is_multi_bot_config():
@@ -1220,7 +1259,10 @@ def list_subreddits(cfg: Config) -> None:
             bot_cfg = entry["config"]
             channel = bot_cfg.get_default_channel() or "(no channel)"
             interval = format_interval(bot_cfg.post_interval_minutes)
-            print(f"  {idx}. {bot_cfg.profile_name} -> {channel} | {len(bot_cfg.subreddits)} subs | {interval}")
+            print(
+                f"  {idx}. {bot_cfg.profile_name} -> {channel} | "
+                f"{len(bot_cfg.subreddits)} subs | {interval}"
+            )
             if bot_cfg.subreddits:
                 preview_parts = []
                 for sub in bot_cfg.subreddits[:8]:
@@ -1615,7 +1657,7 @@ def _runtime_state_for_entry(
     if runtime:
         bot = runtime.get("bot")
         if isinstance(bot, RedditTelegramBot):
-            return bot.state
+                return bot.state
     return load_state(entry["state_path"])
 
 
@@ -1731,11 +1773,17 @@ def build_dashboard_snapshot(runtime_manager: BotRuntimeManager) -> Dict[str, An
                     "min_gallery_items": int(getattr(bot_cfg, "min_gallery_items", 2) or 2),
                     "max_gallery_items": int(getattr(bot_cfg, "max_gallery_items", 6) or 6),
                     "image_quality": image_quality_summary(bot_cfg),
-                    "image_quality_rules_enabled": bool(getattr(bot_cfg, "image_quality_rules_enabled", True)),
+                    "image_quality_rules_enabled": bool(
+                        getattr(bot_cfg, "image_quality_rules_enabled", True)
+                    ),
                     "min_image_width": int(getattr(bot_cfg, "min_image_width", 800) or 0),
                     "min_image_height": int(getattr(bot_cfg, "min_image_height", 0) or 0),
-                    "image_aspect_ratio_min": float(getattr(bot_cfg, "image_aspect_ratio_min", 0.20) or 0.20),
-                    "image_aspect_ratio_max": float(getattr(bot_cfg, "image_aspect_ratio_max", 5.00) or 5.00),
+                    "image_aspect_ratio_min": float(
+                        getattr(bot_cfg, "image_aspect_ratio_min", 0.20) or 0.20
+                    ),
+                    "image_aspect_ratio_max": float(
+                        getattr(bot_cfg, "image_aspect_ratio_max", 5.00) or 5.00
+                    ),
                     "video_rules": video_rules_summary(bot_cfg),
                     "max_video_length_seconds": int(getattr(bot_cfg, "max_video_length_seconds", 0) or 0),
                     "video_audio_policy": getattr(bot_cfg, "video_audio_policy", "allow_silent"),
@@ -1926,7 +1974,10 @@ def queue_options(cfg: Config, runtime_manager: BotRuntimeManager) -> None:
         for idx, entry in enumerate(entries, 1):
             state = _runtime_state_for_entry(runtime_manager, entry)
             channel = entry["config"].get_default_channel() or "(no channel)"
-            print(f"{idx}. {entry['config'].profile_name} -> {channel} | {state.get_post_queue_count()} queued")
+            print(
+                f"{idx}. {entry['config'].profile_name} -> {channel} | "
+                f"{state.get_post_queue_count()} queued"
+            )
         print("0. Back")
         print()
 
@@ -2037,7 +2088,10 @@ def analytics_options(cfg: Config, runtime_manager: BotRuntimeManager) -> None:
             state = _runtime_state_for_entry(runtime_manager, entry)
             channel = entry["config"].get_default_channel() or "(no channel)"
             tracked = len(state.get_post_analytics(limit=0))
-            print(f"{idx}. {entry['config'].profile_name} -> {channel} | {tracked} tracked post(s)")
+            print(
+                f"{idx}. {entry['config'].profile_name} -> {channel} | "
+                f"{tracked} tracked post(s)"
+            )
         print("0. Back")
         print()
 
@@ -2086,7 +2140,8 @@ def _print_duplicate_detection_summary(cfg: Config, state: Optional[StateManager
     print("  URL normalization: On")
     print(f"  Crosspost blocking: {'On' if crosspost_enabled else 'Off'}")
     print(
-        f"  Title similarity: {'On' if title_enabled else 'Off'} (threshold {title_threshold:.2f}, last {title_limit})"
+        f"  Title similarity: {'On' if title_enabled else 'Off'} "
+        f"(threshold {title_threshold:.2f}, last {title_limit})"
     )
     print(f"  Author cooldown: {'On' if author_enabled else 'Off'} ({author_hours}h)")
     if state:
@@ -2124,13 +2179,20 @@ def _duplicate_detection_menu_impl(
 
         updated = False
         if choice == "1":
-            cfg.duplicate_crosspost_blocking = not bool(getattr(cfg, "duplicate_crosspost_blocking", True))
+            cfg.duplicate_crosspost_blocking = not bool(
+                getattr(cfg, "duplicate_crosspost_blocking", True)
+            )
             updated = True
             print(f"Crosspost blocking {'enabled' if cfg.duplicate_crosspost_blocking else 'disabled'}.")
         elif choice == "2":
-            cfg.duplicate_title_similarity_enabled = not bool(getattr(cfg, "duplicate_title_similarity_enabled", True))
+            cfg.duplicate_title_similarity_enabled = not bool(
+                getattr(cfg, "duplicate_title_similarity_enabled", True)
+            )
             updated = True
-            print(f"Title similarity checks {'enabled' if cfg.duplicate_title_similarity_enabled else 'disabled'}.")
+            print(
+                "Title similarity checks "
+                f"{'enabled' if cfg.duplicate_title_similarity_enabled else 'disabled'}."
+            )
         elif choice == "3":
             value = _prompt_float(
                 "Title similarity threshold",
@@ -2280,17 +2342,19 @@ def _print_health_report_for_entry(
     include_live_checks: bool = True,
 ) -> None:
     """Print one profile health report."""
-    state = _runtime_state_for_entry(runtime_manager, entry) if runtime_manager else load_state(entry["state_path"])
+    state = (
+        _runtime_state_for_entry(runtime_manager, entry)
+        if runtime_manager
+        else load_state(entry["state_path"])
+    )
     bot_cfg = entry["config"]
     print(f"Health Check for {bot_cfg.profile_name}:")
-    print(
-        _build_health_report_for_entry(
-            entry,
-            state,
-            runtime_manager,
-            include_live_checks=include_live_checks,
-        )
-    )
+    print(_build_health_report_for_entry(
+        entry,
+        state,
+        runtime_manager,
+        include_live_checks=include_live_checks,
+    ))
 
 
 def health_check_options(
@@ -2319,12 +2383,17 @@ def health_check_options(
         for idx, entry in enumerate(entries, 1):
             bot_cfg = entry["config"]
             state = (
-                _runtime_state_for_entry(runtime_manager, entry) if runtime_manager else load_state(entry["state_path"])
+                _runtime_state_for_entry(runtime_manager, entry)
+                if runtime_manager
+                else load_state(entry["state_path"])
             )
             channel = bot_cfg.get_default_channel() or "(no channel)"
             queue_count = state.get_post_queue_count()
             pending_text = "pending" if state.has_pending() else "no pending"
-            print(f"{idx}. {bot_cfg.profile_name} -> {channel} | {queue_count} queued, {pending_text}")
+            print(
+                f"{idx}. {bot_cfg.profile_name} -> {channel} | "
+                f"{queue_count} queued, {pending_text}"
+            )
         print("a. Check all profiles")
         print("q. Quick local check for all profiles")
         print("0. Back")
@@ -2428,17 +2497,19 @@ def _print_error_report_for_entry(
     limit: int = 10,
 ) -> None:
     """Print one profile error report."""
-    state = _runtime_state_for_entry(runtime_manager, entry) if runtime_manager else load_state(entry["state_path"])
+    state = (
+        _runtime_state_for_entry(runtime_manager, entry)
+        if runtime_manager
+        else load_state(entry["state_path"])
+    )
     bot_cfg = entry["config"]
     print(f"Error Logs for {bot_cfg.profile_name}:")
-    print(
-        _build_error_report_for_entry(
-            entry,
-            state,
-            runtime_manager,
-            limit=limit,
-        )
-    )
+    print(_build_error_report_for_entry(
+        entry,
+        state,
+        runtime_manager,
+        limit=limit,
+    ))
 
 
 def error_log_options(
@@ -2462,7 +2533,9 @@ def error_log_options(
         for idx, entry in enumerate(entries, 1):
             bot_cfg = entry["config"]
             state = (
-                _runtime_state_for_entry(runtime_manager, entry) if runtime_manager else load_state(entry["state_path"])
+                _runtime_state_for_entry(runtime_manager, entry)
+                if runtime_manager
+                else load_state(entry["state_path"])
             )
             channel = bot_cfg.get_default_channel() or "(no channel)"
             recent = state.get_recent_errors(50)
@@ -2473,7 +2546,10 @@ def error_log_options(
                 if len(message) > 52:
                     message = message[:49] + "..."
                 last_text = f" | last: {message}"
-            print(f"{idx}. {bot_cfg.profile_name} -> {channel} | {count_text} stored error(s){last_text}")
+            print(
+                f"{idx}. {bot_cfg.profile_name} -> {channel} | "
+                f"{count_text} stored error(s){last_text}"
+            )
         print("a. Show all profiles")
         print("0. Back")
         print()
@@ -2564,7 +2640,10 @@ def _print_auto_recovery_summary(cfg: Config, state: StateManager) -> None:
         f"(video {int(getattr(cfg, 'auto_recovery_video_target_mb', 30) or 30)} MB, "
         f"image {int(getattr(cfg, 'auto_recovery_image_target_mb', 8) or 8)} MB)"
     )
-    print(f"  Stuck pending skip: {int(getattr(cfg, 'auto_recovery_stuck_pending_minutes', 90) or 90)} min")
+    print(
+        "  Stuck pending skip: "
+        f"{int(getattr(cfg, 'auto_recovery_stuck_pending_minutes', 90) or 90)} min"
+    )
     print(
         "  Admin alert: "
         f"{threshold} failure(s) / {window} min, "
@@ -2631,9 +2710,14 @@ def _auto_recovery_menu_impl(
                 cfg.auto_recovery_retry_delay_seconds = min(60, value)
                 updated = True
         elif choice == "4":
-            cfg.auto_recovery_compress_on_retry = not bool(getattr(cfg, "auto_recovery_compress_on_retry", True))
+            cfg.auto_recovery_compress_on_retry = not bool(
+                getattr(cfg, "auto_recovery_compress_on_retry", True)
+            )
             updated = True
-            print(f"Compression fallback {'enabled' if cfg.auto_recovery_compress_on_retry else 'disabled'}.")
+            print(
+                "Compression fallback "
+                f"{'enabled' if cfg.auto_recovery_compress_on_retry else 'disabled'}."
+            )
         elif choice == "5":
             value = _prompt_int(
                 "Retry video target MB",
@@ -2722,7 +2806,11 @@ def auto_recovery_options(
 
     if not cfg.is_multi_bot_config():
         entry = entries[0]
-        state = _runtime_state_for_entry(runtime_manager, entry) if runtime_manager else load_state(entry["state_path"])
+        state = (
+            _runtime_state_for_entry(runtime_manager, entry)
+            if runtime_manager
+            else load_state(entry["state_path"])
+        )
 
         def save_single_recovery() -> bool:
             saved = cfg.save()
@@ -2748,14 +2836,19 @@ def auto_recovery_options(
         for idx, entry in enumerate(entries, 1):
             bot_cfg = entry["config"]
             state = (
-                _runtime_state_for_entry(runtime_manager, entry) if runtime_manager else load_state(entry["state_path"])
+                _runtime_state_for_entry(runtime_manager, entry)
+                if runtime_manager
+                else load_state(entry["state_path"])
             )
             channel = bot_cfg.get_default_channel() or "(no channel)"
             status = "on" if getattr(bot_cfg, "auto_recovery_enabled", True) else "off"
             recent_failures = state.get_recovery_failure_count(
                 int(getattr(bot_cfg, "auto_recovery_notify_window_minutes", 30) or 30)
             )
-            print(f"{idx}. {bot_cfg.profile_name} -> {channel} | {status}, {recent_failures} recent failure(s)")
+            print(
+                f"{idx}. {bot_cfg.profile_name} -> {channel} | "
+                f"{status}, {recent_failures} recent failure(s)"
+            )
         print("0. Back")
         print()
 
@@ -2777,7 +2870,11 @@ def auto_recovery_options(
 
         entry = entries[index]
         selected_cfg = entry["config"]
-        state = _runtime_state_for_entry(runtime_manager, entry) if runtime_manager else load_state(entry["state_path"])
+        state = (
+            _runtime_state_for_entry(runtime_manager, entry)
+            if runtime_manager
+            else load_state(entry["state_path"])
+        )
         _auto_recovery_menu_impl(
             selected_cfg.profile_name,
             selected_cfg,
@@ -2838,7 +2935,9 @@ def _print_emergency_pause_summary(cfg: Config, state: StateManager) -> None:
     print(f"  Admin alert: {'On' if getattr(cfg, 'emergency_pause_notify_admin', True) else 'Off'}")
     if active:
         print(
-            f"  Active pause: {active.get('category', 'unknown')} {active.get('count', 0)}/{active.get('threshold', 0)}"
+            "  Active pause: "
+            f"{active.get('category', 'unknown')} "
+            f"{active.get('count', 0)}/{active.get('threshold', 0)}"
         )
         reason = str(active.get("reason") or "").strip()
         if reason:
@@ -2920,9 +3019,14 @@ def _emergency_pause_menu_impl(
         elif choice == "6":
             updated = _set_emergency_threshold(cfg, "empty_feed")
         elif choice == "7":
-            cfg.emergency_pause_notify_admin = not bool(getattr(cfg, "emergency_pause_notify_admin", True))
+            cfg.emergency_pause_notify_admin = not bool(
+                getattr(cfg, "emergency_pause_notify_admin", True)
+            )
             updated = True
-            print(f"Admin alert {'enabled' if cfg.emergency_pause_notify_admin else 'disabled'}.")
+            print(
+                "Admin alert "
+                f"{'enabled' if cfg.emergency_pause_notify_admin else 'disabled'}."
+            )
         elif choice == "8":
             print(_build_emergency_pause_report(cfg, state))
             print()
@@ -2958,7 +3062,11 @@ def emergency_pause_options(
 
     if not cfg.is_multi_bot_config():
         entry = entries[0]
-        state = _runtime_state_for_entry(runtime_manager, entry) if runtime_manager else load_state(entry["state_path"])
+        state = (
+            _runtime_state_for_entry(runtime_manager, entry)
+            if runtime_manager
+            else load_state(entry["state_path"])
+        )
 
         def save_single_emergency() -> bool:
             saved = cfg.save()
@@ -2974,7 +3082,9 @@ def emergency_pause_options(
         for idx, entry in enumerate(entries, 1):
             bot_cfg = entry["config"]
             state = (
-                _runtime_state_for_entry(runtime_manager, entry) if runtime_manager else load_state(entry["state_path"])
+                _runtime_state_for_entry(runtime_manager, entry)
+                if runtime_manager
+                else load_state(entry["state_path"])
             )
             active = state.get_emergency_pause()
             status = "active" if active else ("on" if getattr(bot_cfg, "emergency_pause_enabled", True) else "off")
@@ -3087,7 +3197,10 @@ def _restore_backup_from_cli(
             label="pre-restore",
             include_state=True,
         )
-        print(f"Safety backup created: {os.path.relpath(safety_path, APP_BASE_DIR)} ({len(safety_files)} file(s))")
+        print(
+            "Safety backup created: "
+            f"{os.path.relpath(safety_path, APP_BASE_DIR)} ({len(safety_files)} file(s))"
+        )
     except Exception as exc:
         print(f"Could not create safety backup: {exc}")
         confirm_no_backup = input("Continue without a safety backup? (y/n): ").strip().lower()
@@ -3152,7 +3265,10 @@ def _duplicate_profile_from_cli(
             label="pre-duplicate",
             include_state=True,
         )
-        print(f"Safety backup created: {os.path.relpath(backup_path, APP_BASE_DIR)} ({len(backup_files)} file(s))")
+        print(
+            "Safety backup created: "
+            f"{os.path.relpath(backup_path, APP_BASE_DIR)} ({len(backup_files)} file(s))"
+        )
     except Exception as exc:
         print(f"Could not create safety backup: {exc}")
 
@@ -3198,7 +3314,10 @@ def config_backup_options(cfg: Config, runtime_manager: BotRuntimeManager) -> No
                     label=label,
                     include_state=True,
                 )
-                print(f"Backup created: {os.path.relpath(path, APP_BASE_DIR)} ({len(files)} file(s))")
+                print(
+                    "Backup created: "
+                    f"{os.path.relpath(path, APP_BASE_DIR)} ({len(files)} file(s))"
+                )
             except Exception as exc:
                 print(f"Could not create backup: {exc}")
         elif choice == "2":
@@ -3354,7 +3473,6 @@ def gallery_options(
 ) -> None:
     """Configure Reddit gallery support from the CLI."""
     if not cfg.is_multi_bot_config():
-
         def save_single_gallery() -> bool:
             saved = cfg.save()
             if saved:
@@ -3381,7 +3499,10 @@ def gallery_options(
             status = "on" if getattr(bot_cfg, "gallery_posts_enabled", True) else "off"
             min_items = getattr(bot_cfg, "min_gallery_items", 2)
             max_items = getattr(bot_cfg, "max_gallery_items", 6)
-            print(f"{idx}. {bot_cfg.profile_name} -> {channel} | {status}, {min_items}-{max_items} items")
+            print(
+                f"{idx}. {bot_cfg.profile_name} -> {channel} | "
+                f"{status}, {min_items}-{max_items} items"
+            )
         print("0. Back")
         print()
 
@@ -3521,7 +3642,6 @@ def video_rule_options(
 ) -> None:
     """Configure video validation and processing rules from the CLI."""
     if not cfg.is_multi_bot_config():
-
         def save_single_video_rules() -> bool:
             saved = cfg.save()
             if saved:
@@ -3695,7 +3815,6 @@ def image_quality_options(
 ) -> None:
     """Configure image quality filters from the CLI."""
     if not cfg.is_multi_bot_config():
-
         def save_single_image_quality() -> bool:
             saved = cfg.save()
             if saved:
@@ -3808,7 +3927,6 @@ def domain_downloader_options(
 ) -> None:
     """Configure domain-specific downloaders from the CLI."""
     if not cfg.is_multi_bot_config():
-
         def save_single_domain_downloaders() -> bool:
             saved = cfg.save()
             if saved:
@@ -3985,11 +4103,9 @@ def _prompt_rule_bool(label: str, current: Optional[bool]) -> tuple[bool, Option
 def _prompt_rule_media_type(current: Optional[str]) -> tuple[bool, Optional[str]]:
     """Prompt for an optional media-type rule field."""
     current_text = current or "any/global"
-    raw = (
-        input(f"Media type (current: {current_text}, any/image/video/gallery, blank keep, clear unset): ")
-        .strip()
-        .lower()
-    )
+    raw = input(
+        f"Media type (current: {current_text}, any/image/video/gallery, blank keep, clear unset): "
+    ).strip().lower()
     if not raw:
         return False, current
     if raw == "clear":
@@ -4165,7 +4281,6 @@ def subreddit_rules_options(
 ) -> None:
     """Configure per-subreddit rules from the CLI."""
     if not cfg.is_multi_bot_config():
-
         def save_single_rules() -> bool:
             saved = cfg.save()
             if saved:
@@ -4296,7 +4411,6 @@ def scoring_options(
 ) -> None:
     """Configure smart content scoring from the CLI."""
     if not cfg.is_multi_bot_config():
-
         def save_single_scoring() -> bool:
             saved = cfg.save()
             if saved:
@@ -4374,7 +4488,9 @@ def _format_weekly_schedule_rule(key: str, rule: Dict[str, Any]) -> str:
     if "post_interval_randomize" in rule:
         parts.append("randomized" if rule["post_interval_randomize"] else "fixed")
     if rule.get("active_hours_enabled"):
-        parts.append(f"active {rule.get('active_hours_start', '?')}-{rule.get('active_hours_end', '?')}")
+        parts.append(
+            f"active {rule.get('active_hours_start', '?')}-{rule.get('active_hours_end', '?')}"
+        )
     if "daily_post_limit" in rule:
         limit = int(rule.get("daily_post_limit") or 0)
         parts.append("unlimited/day" if limit <= 0 else f"{limit}/day")
@@ -4431,7 +4547,9 @@ def _prompt_schedule_range(
     """Prompt for a single quiet/peak range."""
     current_text = _format_time_range_list(current, peak=peak)
     example = "18:00-22:00,30" if peak else "00:00-08:00"
-    raw = input(f"{label} (current: {current_text}, {example}, blank keep, clear unset): ").strip()
+    raw = input(
+        f"{label} (current: {current_text}, {example}, blank keep, clear unset): "
+    ).strip()
     if not raw:
         return False, current
     if raw.lower() == "clear":
@@ -4659,7 +4777,6 @@ def weekly_schedule_options(
 ) -> None:
     """Configure weekly schedule from the CLI."""
     if not cfg.is_multi_bot_config():
-
         def save_single_schedule() -> bool:
             saved = cfg.save()
             if saved:
@@ -5625,7 +5742,10 @@ def _settings_menu_impl(cfg: Config, save_callback) -> None:
                 print("No change.")
         elif choice == "46":
             current = cfg.reddit_client_id or "(empty)"
-            raw = input(f"Reddit OAuth client ID (current: {current}; enter value or 'clear'): ").strip()
+            raw = input(
+                "Reddit OAuth client ID "
+                f"(current: {current}; enter value or 'clear'): "
+            ).strip()
             if raw.lower() == "clear":
                 cfg.reddit_client_id = ""
                 updated = True
@@ -5636,7 +5756,10 @@ def _settings_menu_impl(cfg: Config, save_callback) -> None:
                 print("No change.")
         elif choice == "47":
             current = "set" if cfg.reddit_client_secret else "(empty)"
-            raw = input(f"Reddit OAuth client secret (current: {current}; enter value or 'clear'): ").strip()
+            raw = input(
+                "Reddit OAuth client secret "
+                f"(current: {current}; enter value or 'clear'): "
+            ).strip()
             if raw.lower() == "clear":
                 cfg.reddit_client_secret = ""
                 updated = True
@@ -5797,7 +5920,6 @@ def caption_options(
 ) -> None:
     """Configure caption behavior for posts."""
     if not cfg.is_multi_bot_config():
-
         def save_single_caption_settings() -> bool:
             saved = cfg.save()
             if saved:
@@ -5817,7 +5939,10 @@ def caption_options(
         for idx, entry in enumerate(entries, 1):
             bot_cfg = entry["config"]
             channel = bot_cfg.get_default_channel() or "(no channel)"
-            print(f"{idx}. {bot_cfg.profile_name} -> {channel} | {caption_mode_label(bot_cfg.caption_mode)}")
+            print(
+                f"{idx}. {bot_cfg.profile_name} -> {channel} | "
+                f"{caption_mode_label(bot_cfg.caption_mode)}"
+            )
         print("0. Back")
         print()
 
@@ -5988,7 +6113,9 @@ def main_menu() -> int:
             elif choice in {"9", "caption", "cap", "c"}:
                 caption_options(cfg, runtime_manager)
             elif choice in {"10", "delete", "wipe", "reset", "clear"}:
-                config_deleted = delete_saved_data(runtime_manager, cfg, CONFIG_PATH, STATE_PATH)
+                config_deleted = delete_saved_data(
+                    runtime_manager, cfg, CONFIG_PATH, STATE_PATH
+                )
                 if config_deleted:
                     print()
                     print("Configuration deleted. Please run setup again:")
@@ -6102,3 +6229,7 @@ if __name__ == "__main__":
         print(f"\nCRITICAL ERROR: {e}")
         traceback.print_exc()
         sys.exit(1)
+
+
+
+

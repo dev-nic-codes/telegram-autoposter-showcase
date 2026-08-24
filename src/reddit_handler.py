@@ -23,7 +23,7 @@ class RedditConfigurationError(requests.HTTPError):
 
 class RedditHandler:
     """Handles Reddit API operations"""
-
+    
     def __init__(
         self,
         user_agent: str,
@@ -41,11 +41,14 @@ class RedditHandler:
         self.imgur_album_downloads_enabled = bool(imgur_album_downloads_enabled)
         self.html_media_resolver_enabled = bool(html_media_resolver_enabled)
         self.session = requests.Session()
-        self.session.headers.update({"User-Agent": user_agent, "Accept": "application/json"})
+        self.session.headers.update({
+            "User-Agent": user_agent,
+            "Accept": "application/json"
+        })
         self._oauth_access_token: str = ""
         self._oauth_token_expires_at: Optional[datetime] = None
         self._rss_fallback_log_once: Set[str] = set()
-
+    
     IMG_EXTS = (".jpg", ".jpeg", ".png", ".webp", ".gif")
     VID_EXTS = (".mp4", ".webm", ".mov", ".gifv")
     IMGUR_PAGE_HOSTS = {"imgur.com", "m.imgur.com"}
@@ -56,7 +59,7 @@ class RedditHandler:
         "streamable.com",
         "clips.twitch.tv",
     }
-
+    
     BLOCK_HOSTS = (
         "external-preview.redd.it",  # Often returns redirects
         "preview.redd.it",  # Low quality previews
@@ -73,7 +76,9 @@ class RedditHandler:
     def _oauth_token_valid(self) -> bool:
         """Return True when the cached OAuth token is still usable."""
         return bool(
-            self._oauth_access_token and self._oauth_token_expires_at and now_utc() < self._oauth_token_expires_at
+            self._oauth_access_token
+            and self._oauth_token_expires_at
+            and now_utc() < self._oauth_token_expires_at
         )
 
     def _describe_user_agent_hint(self) -> str:
@@ -150,7 +155,9 @@ class RedditHandler:
         expires_in = int(payload.get("expires_in", 3600) or 3600)
         refresh_margin = min(60, max(15, expires_in // 10))
         self._oauth_access_token = token
-        self._oauth_token_expires_at = now_utc() + timedelta(seconds=max(30, expires_in - refresh_margin))
+        self._oauth_token_expires_at = now_utc() + timedelta(
+            seconds=max(30, expires_in - refresh_margin)
+        )
         log("Reddit OAuth token refreshed", "DEBUG")
         return token
 
@@ -285,7 +292,10 @@ class RedditHandler:
         title = str(entry.findtext(f"{ns}title", default="") or "").strip()
         author_name = str(entry.findtext(f"{ns}author/{ns}name", default="") or "").strip()
         entry_id = str(entry.findtext(f"{ns}id", default="") or "").strip()
-        published = entry.findtext(f"{ns}published", default="") or entry.findtext(f"{ns}updated", default="")
+        published = (
+            entry.findtext(f"{ns}published", default="")
+            or entry.findtext(f"{ns}updated", default="")
+        )
         content_html = str(entry.findtext(f"{ns}content", default="") or "")
 
         link_href = ""
@@ -399,7 +409,7 @@ class RedditHandler:
                 "dist": len(children),
             }
         }
-
+    
     def fetch_subreddit_new(
         self,
         subreddit: str,
@@ -409,16 +419,16 @@ class RedditHandler:
     ) -> Dict[str, Any]:
         """
         Fetch new posts from subreddit.
-
+        
         Args:
             subreddit: Subreddit name (without r/)
             limit: Number of posts to fetch (max 100)
             timeout: Request timeout in seconds
             after: Reddit listing cursor for pagination
-
+        
         Returns:
             Reddit API JSON response
-
+        
         Raises:
             requests.HTTPError: If request fails
         """
@@ -428,12 +438,12 @@ class RedditHandler:
         }
         if after:
             params["after"] = after
-
+        
         log(
             f"Fetching r/{subreddit} (limit={limit}{f', after={after}' if after else ''})",
             "DEBUG",
         )
-
+        
         try:
             if self.uses_oauth():
                 url = f"https://oauth.reddit.com/r/{subreddit}/new"
@@ -485,7 +495,7 @@ class RedditHandler:
 
             r.raise_for_status()
             return self._decode_json_response(r, subreddit=subreddit)
-
+            
         except requests.exceptions.Timeout:
             raise requests.HTTPError(f"Timeout fetching r/{subreddit}")
         except RedditConfigurationError:
@@ -497,20 +507,20 @@ class RedditHandler:
             )
         except requests.exceptions.RequestException as e:
             raise requests.HTTPError(f"Error fetching r/{subreddit}: {e}")
-
+    
     def _url_blocked(self, url: str) -> bool:
         """Check if URL is from a blocked host"""
         if not url:
             return True
-
+        
         url_lower = url.lower()
         return any(blocked in url_lower for blocked in self.BLOCK_HOSTS)
-
+    
     def _endswith_any(self, url: str, extensions: Tuple[str, ...]) -> bool:
         """Check if URL ends with any of the given extensions"""
         if not url:
             return False
-
+        
         url_clean = url.lower().split("?")[0]  # Remove query params
         return url_clean.endswith(extensions)
 
@@ -764,7 +774,7 @@ class RedditHandler:
             return cleaned
 
         return None
-
+    
     def _extract_reddit_video_url(self, post: Dict[str, Any]) -> Optional[str]:
         """Extract Reddit-hosted video URL from post"""
         if not isinstance(post, dict):
@@ -937,11 +947,7 @@ class RedditHandler:
         if domain.startswith("www."):
             domain = domain[4:]
 
-        if (
-            post_hint in {"hosted:video", "rich:video"}
-            or host in self.VIDEO_PAGE_HOSTS
-            or domain in self.VIDEO_PAGE_HOSTS
-        ):
+        if post_hint in {"hosted:video", "rich:video"} or host in self.VIDEO_PAGE_HOSTS or domain in self.VIDEO_PAGE_HOSTS:
             return {"type": "video", "url": prepared}
 
         if post_hint == "image":
@@ -952,10 +958,10 @@ class RedditHandler:
     def extract_media(self, post: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         """
         Extract media URL and type from Reddit post.
-
+        
         Args:
             post: Reddit post data dictionary
-
+        
         Returns:
             Dict with 'type' and 'url', or None if no media found
         """
@@ -965,7 +971,7 @@ class RedditHandler:
             crosspost_media = self.extract_media(crosspost_parent[0])
             if crosspost_media:
                 return crosspost_media
-
+        
         # Check for Reddit-hosted video
         video_url = self._extract_reddit_video_url(post)
         if video_url:
@@ -975,7 +981,7 @@ class RedditHandler:
         gallery_media = self._extract_gallery_media(post)
         if gallery_media:
             return gallery_media
-
+        
         # Check post URL
         raw_url = post.get("url_overridden_by_dest") or post.get("url") or ""
         imgur_media = self._extract_imgur_media(raw_url)
@@ -983,21 +989,21 @@ class RedditHandler:
             return imgur_media
 
         url = self._prepare_media_url(raw_url)
-
+        
         if url:
             if url.lower().split("?", 1)[0].endswith(".gifv"):
                 return {"type": "video", "url": url}
 
             if self._endswith_any(url, self.VID_EXTS):
                 return {"type": "video", "url": url}
-
+            
             if self._endswith_any(url, self.IMG_EXTS):
                 return {"type": "image", "url": url}
 
             hosted_media = self._extract_hosted_page_media(post, url)
             if hosted_media:
                 return hosted_media
-
+        
         # Check preview images
         preview = post.get("preview")
         if isinstance(preview, dict):
@@ -1005,12 +1011,12 @@ class RedditHandler:
             if images and isinstance(images, list):
                 source = images[0].get("source", {})
                 preview_url = self._prepare_media_url(source.get("url"), allow_preview=True)
-
+                
                 if preview_url:
                     return {"type": "image", "url": preview_url}
-
+        
         return None
-
+    
     def parse_posts(
         self,
         reddit_data: Dict[str, Any],
@@ -1021,13 +1027,13 @@ class RedditHandler:
     ) -> List[Dict[str, Any]]:
         """
         Parse Reddit API response into list of candidate posts.
-
+        
         Args:
             reddit_data: Reddit API JSON response
             seen_ids: Set of already-seen post IDs
             seen_urls: Set of already-seen media URLs (normalized)
             seen_signatures: Set of already-seen content signatures
-
+        
         Returns:
             List of post dictionaries with id, subreddit, title, type, url, etc.
         """
@@ -1035,27 +1041,31 @@ class RedditHandler:
         seen_urls = seen_urls or set()
         seen_signatures = seen_signatures or set()
         batch_signatures: Set[str] = set()
-
+        
         children = reddit_data.get("data", {}).get("children", [])
-
+        
         for child in children:
             post = child.get("data", {})
-
+            
             post_id = post.get("id")
             if not post_id or post_id in seen_ids:
                 continue
-
+            
             # Skip stickied posts
             if post.get("stickied"):
                 continue
-
+            
             # Extract media
             media = self.extract_media(post)
             if not media:
                 continue
 
             media_urls = [media.get("url", "")] + self._gallery_item_urls(media.get("gallery_items"))
-            media_url_norms = {self._normalize_url(str(media_url or "")) for media_url in media_urls if media_url}
+            media_url_norms = {
+                self._normalize_url(str(media_url or ""))
+                for media_url in media_urls
+                if media_url
+            }
             media_url_norms.discard("")
             if media_url_norms & seen_urls:
                 continue
@@ -1082,7 +1092,7 @@ class RedditHandler:
                 continue
 
             batch_signatures.update(post_signatures)
-
+            
             # Get post metadata
             parsed_post = {
                 "id": post_id,
@@ -1107,36 +1117,35 @@ class RedditHandler:
                     len(media["gallery_items"]),
                 )
             posts.append(parsed_post)
-
+        
         return posts
-
+    
     def calculate_post_age_hours(self, created_utc: float) -> float:
         """Calculate post age in hours"""
         if not created_utc:
             return 0
-
+        
         post_time = datetime.fromtimestamp(created_utc, tz=timezone.utc)
         age = now_utc() - post_time
         return age.total_seconds() / 3600
-
-    def fetch_with_jitter(
-        self, subreddit: str, limit: int = 30, jitter_range: Tuple[float, float] = (0.8, 1.8)
-    ) -> Dict[str, Any]:
+    
+    def fetch_with_jitter(self, subreddit: str, limit: int = 30, 
+                          jitter_range: Tuple[float, float] = (0.8, 1.8)) -> Dict[str, Any]:
         """
         Fetch subreddit with random jitter delay.
-
+        
         Args:
             subreddit: Subreddit name
             limit: Number of posts
             jitter_range: Min and max seconds for random sleep
-
+        
         Returns:
             Reddit API response
         """
         result = self.fetch_subreddit_new(subreddit, limit)
-
+        
         # Sleep random time to avoid hammering
         sleep_time = random.uniform(*jitter_range)
         time.sleep(sleep_time)
-
+        
         return result

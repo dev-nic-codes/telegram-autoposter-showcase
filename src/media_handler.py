@@ -31,7 +31,12 @@ class _MediaMetaParser(HTMLParser):
         tag_lower = tag.lower()
 
         if tag_lower == "meta":
-            key = (attr_map.get("property") or attr_map.get("name") or attr_map.get("itemprop") or "").strip().lower()
+            key = (
+                attr_map.get("property")
+                or attr_map.get("name")
+                or attr_map.get("itemprop")
+                or ""
+            ).strip().lower()
             content = (attr_map.get("content") or "").strip()
             if key and content:
                 self.meta.append((key, content))
@@ -57,7 +62,7 @@ class MediaHandler:
     VID_EXTS = (".mp4", ".webm", ".mov")
     IMGUR_PAGE_HOSTS = {"imgur.com", "m.imgur.com"}
     IMGUR_IMAGE_HOSTS = {"i.imgur.com"}
-
+    
     def __init__(
         self,
         user_agent: str,
@@ -74,17 +79,19 @@ class MediaHandler:
         self.html_media_resolver_enabled = bool(html_media_resolver_enabled)
         self.has_ffmpeg = self._check_ffmpeg()
         self.has_ffprobe = self._check_ffprobe()
-
+    
     def _check_ffmpeg(self) -> bool:
         """Check if ffmpeg is available"""
         try:
-            result = subprocess.run(["ffmpeg", "-version"], capture_output=True, timeout=5)
+            result = subprocess.run(['ffmpeg', '-version'], 
+                                  capture_output=True, 
+                                  timeout=5)
             if result.returncode == 0:
                 log("ffmpeg available for audio processing", "DEBUG")
                 return True
         except (subprocess.CalledProcessError, FileNotFoundError, subprocess.TimeoutExpired):
             pass
-
+        
         log("ffmpeg not found - videos may not have audio", "WARN")
         return False
 
@@ -394,7 +401,7 @@ class MediaHandler:
             ],
             "",
         )
-
+    
     def download(
         self,
         url: str,
@@ -404,27 +411,28 @@ class MediaHandler:
     ) -> Tuple[bool, Optional[bytes], str]:
         """
         Download media from URL with size limits.
-
+        
         Args:
             url: URL to download from
             expected_type: 'image' or 'video' (for validation)
             timeout: Request timeout in seconds
-
+        
         Returns:
             Tuple of (success, bytes_data, error_message)
         """
         url = self._resolve_known_direct_url(url, expected_type)
         headers = {"User-Agent": self.user_agent}
-
+        
         log(f"Downloading {expected_type}: {url[:100]}...", "DEBUG")
-
+        
         try:
-            with requests.get(url, headers=headers, stream=True, timeout=timeout, allow_redirects=True) as r:
+            with requests.get(url, headers=headers, stream=True, 
+                            timeout=timeout, allow_redirects=True) as r:
                 r.raise_for_status()
-
+                
                 # Check Content-Type
                 content_type = (r.headers.get("Content-Type") or "").lower()
-
+                
                 # Resolve hosted media pages (Imgur pages, Redgifs/Streamable embeds, etc.).
                 if expected_type in {"image", "video", "media"} and "text/html" in content_type:
                     if allow_page_resolve:
@@ -439,53 +447,49 @@ class MediaHandler:
                             return True, data, ""
                         return False, None, f"Expected {expected_type} but got HTML: {error}"
                     return False, None, f"Expected {expected_type} but got Content-Type: {content_type}"
-
+                
                 # Check Content-Length if available
                 content_length = r.headers.get("Content-Length")
                 if content_length:
                     try:
                         size = int(content_length)
                         if size > self.max_size_bytes:
-                            return (
-                                False,
-                                None,
-                                f"File too large: {format_file_size(size)} (max: {format_file_size(self.max_size_bytes)})",
-                            )
+                            return False, None, f"File too large: {format_file_size(size)} (max: {format_file_size(self.max_size_bytes)})"
                     except (ValueError, TypeError):
                         pass
-
+                
                 # Download with streaming
                 buffer = BytesIO()
                 total_bytes = 0
-
+                
                 for chunk in r.iter_content(chunk_size=65536):  # 64KB chunks
                     if not chunk:
                         continue
-
+                    
                     total_bytes += len(chunk)
-
+                    
                     if total_bytes > self.max_size_bytes:
                         return False, None, f"File exceeds {format_file_size(self.max_size_bytes)} during download"
-
+                    
                     buffer.write(chunk)
-
+                
                 data = buffer.getvalue()
-
+                
                 if not data:
                     return False, None, "Downloaded file is empty"
-
+                
                 log(
                     f"Downloaded successfully: {format_file_size(len(data))}, Content-Type: {content_type or 'unknown'}",
                     "DEBUG",
                 )
                 return True, data, ""
-
+                
         except requests.exceptions.Timeout:
             return False, None, f"Download timeout after {timeout}s"
-
+        
         except requests.exceptions.RequestException as e:
             return False, None, f"Download failed: {str(e)}"
-
+        
         except Exception as e:
             return False, None, f"Unexpected error during download: {str(e)}"
 
@@ -570,27 +574,27 @@ class MediaHandler:
 
         log(f"Downloaded gallery media group: {len(downloaded)} item(s)", "DEBUG")
         return True, downloaded, ""
-
+    
     def download_reddit_video_with_audio(self, video_url: str) -> Tuple[bool, Optional[bytes], str]:
         """
         Download Reddit video and merge with audio track.
         Reddit stores video and audio in separate files.
-
+        
         Args:
             video_url: Reddit video URL (usually ends with DASH_xxx.mp4)
-
+        
         Returns:
             Tuple of (success, bytes_data, error_message)
         """
         if not self.has_ffmpeg:
             log("ffmpeg not available, downloading video without audio merge", "WARN")
             return self.download(video_url, "video")
-
+        
         # Normalize away query params so URL parsing works for CMAF/DASH variants.
         video_url_clean = (video_url or "").split("?", 1)[0]
 
         log("Detected Reddit video, attempting audio merge...")
-
+        
         try:
             # Preserve query params (e.g., ?source=fallback) for derived URLs too.
             query_suffix = ""
@@ -617,12 +621,10 @@ class MediaHandler:
             manifest_candidates = []
             if "/DASHPlaylist.mpd" in video_url_clean or "/HLSPlaylist.m3u8" in video_url_clean:
                 manifest_candidates.append(video_url)
-            manifest_candidates.extend(
-                [
-                    f"{base_url}/DASHPlaylist.mpd{query_suffix}",
-                    f"{base_url}/HLSPlaylist.m3u8{query_suffix}",
-                ]
-            )
+            manifest_candidates.extend([
+                f"{base_url}/DASHPlaylist.mpd{query_suffix}",
+                f"{base_url}/HLSPlaylist.m3u8{query_suffix}",
+            ])
 
             for manifest_url in manifest_candidates:
                 log(f"Attempting manifest download via ffmpeg: {manifest_url[:80]}...")
@@ -632,15 +634,15 @@ class MediaHandler:
                     return True, manifest_bytes, ""
                 if err_m:
                     log(f"Manifest download failed: {err_m}", "WARN")
-
+             
             # Download video track
             log("Downloading video track...")
             success_v, video_bytes, error_v = self.download(video_url, "video")
             if not success_v:
                 return False, None, f"Video download failed: {error_v}"
-
+            
             log(f"Video track downloaded: {format_file_size(len(video_bytes))}")
-
+            
             # Try multiple known Reddit audio track variants.
             audio_candidates = [
                 f"{base_url}/DASH_audio.mp4{query_suffix}",
@@ -664,17 +666,17 @@ class MediaHandler:
             if not audio_bytes:
                 log(f"No audio track available, using video only ({last_audio_error})", "WARN")
                 return True, video_bytes, ""
-
+            
             # Merge video and audio using ffmpeg
             merged_bytes = self._merge_video_audio(video_bytes, audio_bytes)
-
+            
             if merged_bytes:
                 log(f"Successfully merged video with audio: {format_file_size(len(merged_bytes))}", "SUCCESS")
                 return True, merged_bytes, ""
             else:
                 log("Merge failed, returning video without audio", "WARN")
                 return True, video_bytes, ""
-
+        
         except Exception as e:
             log(f"Error during Reddit video processing: {e}", "ERROR")
             # Fallback to simple download
@@ -733,15 +735,15 @@ class MediaHandler:
                     os.remove(output_file)
             except Exception as e:
                 log(f"Could not delete temp file {output_file}: {e}", "WARN")
-
+    
     def _merge_video_audio(self, video_bytes: bytes, audio_bytes: bytes) -> Optional[bytes]:
         """
         Merge video and audio tracks using ffmpeg.
-
+        
         Args:
             video_bytes: Video file bytes
             audio_bytes: Audio file bytes
-
+        
         Returns:
             Merged video bytes or None if failed
         """
@@ -749,69 +751,64 @@ class MediaHandler:
         video_file = os.path.join(temp_dir, f"video_{os.getpid()}.mp4")
         audio_file = os.path.join(temp_dir, f"audio_{os.getpid()}.mp4")
         output_file = os.path.join(temp_dir, f"output_{os.getpid()}.mp4")
-
+        
         try:
             # Write temp files
-            with open(video_file, "wb") as f:
+            with open(video_file, 'wb') as f:
                 f.write(video_bytes)
-            with open(audio_file, "wb") as f:
+            with open(audio_file, 'wb') as f:
                 f.write(audio_bytes)
-
+            
             log("Merging video and audio with ffmpeg...")
-
+            
             # Run ffmpeg to merge
             cmd = [
-                "ffmpeg",
-                "-i",
-                video_file,
-                "-i",
-                audio_file,
-                "-c:v",
-                "copy",  # Copy video without re-encoding
-                "-c:a",
-                "aac",  # Encode audio as AAC
-                "-b:a",
-                "128k",  # Audio bitrate
-                "-shortest",  # Match shortest stream
-                "-y",  # Overwrite output
-                output_file,
+                'ffmpeg',
+                '-i', video_file,
+                '-i', audio_file,
+                '-c:v', 'copy',  # Copy video without re-encoding
+                '-c:a', 'aac',   # Encode audio as AAC
+                '-b:a', '128k',  # Audio bitrate
+                '-shortest',     # Match shortest stream
+                '-y',            # Overwrite output
+                output_file
             ]
-
+            
             result = subprocess.run(
                 cmd,
                 capture_output=True,
                 timeout=120,
-                creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+                creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0
             )
-
+            
             if result.returncode != 0:
-                error_msg = result.stderr.decode("utf-8", errors="ignore")
+                error_msg = result.stderr.decode('utf-8', errors='ignore')
                 log(f"ffmpeg error: {error_msg[:200]}", "ERROR")
                 return None
-
+            
             # Check if output file was created
             if not os.path.exists(output_file):
                 log("ffmpeg did not create output file", "ERROR")
                 return None
-
+            
             # Read merged file
-            with open(output_file, "rb") as f:
+            with open(output_file, 'rb') as f:
                 merged_bytes = f.read()
-
+            
             if not merged_bytes:
                 log("Output file is empty", "ERROR")
                 return None
-
+            
             return merged_bytes
-
+        
         except subprocess.TimeoutExpired:
             log("ffmpeg merge timeout", "ERROR")
             return None
-
+        
         except Exception as e:
             log(f"Error in ffmpeg merge: {e}", "ERROR")
             return None
-
+        
         finally:
             # Cleanup temp files
             for f in [video_file, audio_file, output_file]:
@@ -883,11 +880,17 @@ class MediaHandler:
             streams = payload.get("streams", []) if isinstance(payload, dict) else []
             fmt = payload.get("format", {}) if isinstance(payload, dict) else {}
             video_stream = next(
-                (stream for stream in streams if isinstance(stream, dict) and stream.get("codec_type") == "video"),
+                (
+                    stream
+                    for stream in streams
+                    if isinstance(stream, dict) and stream.get("codec_type") == "video"
+                ),
                 {},
             )
             audio_streams = [
-                stream for stream in streams if isinstance(stream, dict) and stream.get("codec_type") == "audio"
+                stream
+                for stream in streams
+                if isinstance(stream, dict) and stream.get("codec_type") == "audio"
             ]
 
             if not video_stream:
@@ -945,7 +948,9 @@ class MediaHandler:
                     "format_name": str(fmt.get("format_name") or ""),
                     "video_codec": str(video_stream.get("codec_name") or ""),
                     "audio_codecs": [
-                        str(stream.get("codec_name") or "") for stream in audio_streams if stream.get("codec_name")
+                        str(stream.get("codec_name") or "")
+                        for stream in audio_streams
+                        if stream.get("codec_name")
                     ],
                     "probe_ok": True,
                     "error": "",
@@ -1245,7 +1250,9 @@ class MediaHandler:
         try:
             with Image.open(BytesIO(data)) as img:
                 normalized = ImageOps.exif_transpose(img)
-                if normalized.mode in {"RGBA", "LA"} or (normalized.mode == "P" and "transparency" in normalized.info):
+                if normalized.mode in {"RGBA", "LA"} or (
+                    normalized.mode == "P" and "transparency" in normalized.info
+                ):
                     rgba = normalized.convert("RGBA")
                     background = Image.new("RGBA", rgba.size, (255, 255, 255, 255))
                     background.alpha_composite(rgba)
@@ -1274,37 +1281,37 @@ class MediaHandler:
                 return False, None, "Compressed image is not smaller than the original"
         except Exception as e:
             return False, None, f"Image compression failed: {e}"
-
+    
     def validate_image(self, data: bytes) -> Tuple[bool, str, Optional[Tuple[int, int]]]:
         """
         Validate image data and get dimensions.
-
+        
         Args:
             data: Image bytes
-
+        
         Returns:
             Tuple of (is_valid, error_message, dimensions)
         """
         if not data:
             return False, "No data", None
-
+        
         try:
             img = Image.open(BytesIO(data))
             width, height = img.size
-
+            
             log(f"Image validated: {width}x{height}, format: {img.format}", "DEBUG")
             return True, "", (width, height)
-
+            
         except Exception as e:
             return False, f"Invalid image: {str(e)}", None
-
+    
     def get_video_info(self, data: bytes) -> Dict[str, Any]:
         """
         Get video information using ffprobe when available.
-
+        
         Args:
             data: Video bytes
-
+        
         Returns:
             Dict with size, duration, dimensions, orientation, and audio fields.
         """
@@ -1350,7 +1357,7 @@ class MediaHandler:
                     os.remove(input_file)
             except Exception as e:
                 log(f"Could not delete temp file {input_file}: {e}", "WARN")
-
+    
     def _analyze_image_quality(self, data: bytes) -> Dict[str, Any]:
         """Return lightweight image metrics used by quality filters."""
         result: Dict[str, Any] = {
@@ -1417,9 +1424,15 @@ class MediaHandler:
             3 / 4,
             1.0,
         )
-        ratio_match = any(abs(aspect_ratio - target) / target <= 0.035 for target in common_ratios)
+        ratio_match = any(
+            abs(aspect_ratio - target) / target <= 0.035
+            for target in common_ratios
+        )
         screenshot_like = (
-            ratio_match and max(width, height) >= 1000 and min(width, height) >= 500 and edge_density >= 0.055
+            ratio_match
+            and max(width, height) >= 1000
+            and min(width, height) >= 500
+            and edge_density >= 0.055
         )
 
         result.update(
@@ -1448,34 +1461,34 @@ class MediaHandler:
     ) -> Tuple[bool, str]:
         """
         Check if image meets minimum quality standards.
-
+        
         Args:
             data: Image bytes
             min_width: Minimum width in pixels
-
+        
         Returns:
             Tuple of (acceptable, reason)
         """
         valid, error, dimensions = self.validate_image(data)
-
+        
         if not valid:
             return False, error
-
+        
         if not dimensions:
             return False, "Could not determine dimensions"
 
         if not enabled:
             return True, ""
-
+        
         width, height = dimensions
-
+        
         min_width = max(0, int(min_width or 0))
         min_height = max(0, int(min_height or 0))
         if min_width and width < min_width:
             return False, f"Image too small: {width}px wide (minimum: {min_width}px)"
         if min_height and height < min_height:
             return False, f"Image too small: {height}px tall (minimum: {min_height}px)"
-
+        
         aspect_ratio = width / height if height > 0 else 0
 
         try:
@@ -1491,34 +1504,32 @@ class MediaHandler:
         if ratio_max > 0 and aspect_ratio > ratio_max:
             return False, f"Image aspect ratio too wide: {aspect_ratio:.2f} (maximum: {ratio_max:.2f})"
 
-        needs_analysis = bool(blur_filter_enabled or screenshot_filter_enabled or text_heavy_filter_enabled)
+        needs_analysis = bool(
+            blur_filter_enabled
+            or screenshot_filter_enabled
+            or text_heavy_filter_enabled
+        )
         if needs_analysis:
             analysis = self._analyze_image_quality(data)
             if blur_filter_enabled:
                 blur_score = float(analysis.get("blur_score") or 0.0)
                 if blur_score < float(blur_score_min or 0.0):
-                    return (
-                        False,
-                        f"Image appears blurry: score {blur_score:.1f} (minimum: {float(blur_score_min or 0.0):.1f})",
-                    )
+                    return False, f"Image appears blurry: score {blur_score:.1f} (minimum: {float(blur_score_min or 0.0):.1f})"
             if screenshot_filter_enabled and bool(analysis.get("screenshot_like")):
                 return False, "Image looks like a screenshot"
             if text_heavy_filter_enabled:
                 edge_density = float(analysis.get("edge_density") or 0.0)
                 max_density = float(text_heavy_max_edge_density or 0.18)
                 if edge_density > max_density:
-                    return (
-                        False,
-                        f"Image appears text-heavy: edge density {edge_density:.3f} (maximum: {max_density:.3f})",
-                    )
-
+                    return False, f"Image appears text-heavy: edge density {edge_density:.3f} (maximum: {max_density:.3f})"
+        
         return True, ""
-
+    
     def looks_like_image(self, data: bytes) -> bool:
         """Quick check if bytes start with image header"""
         if not data or len(data) < 16:
             return False
-
+        
         # Check magic bytes
         if data.startswith(b"\xff\xd8\xff"):  # JPEG
             return True
@@ -1528,5 +1539,6 @@ class MediaHandler:
             return True
         if data.startswith(b"GIF87a") or data.startswith(b"GIF89a"):  # GIF
             return True
-
+        
         return False
+

@@ -10,7 +10,11 @@ import requests
 SOURCE_DIR = Path(__file__).resolve().parents[1] / "src"
 sys.path.insert(0, str(SOURCE_DIR))
 
-from telegram_handler import TelegramAPIError, TelegramHandler  # noqa: E402
+from telegram_handler import (  # noqa: E402
+    TelegramAPIError,
+    TelegramHandler,
+    TelegramRequestTimeout,
+)
 
 
 class TelegramHandlerReliabilityTests(unittest.TestCase):
@@ -62,6 +66,38 @@ class TelegramHandlerReliabilityTests(unittest.TestCase):
             self.assertEqual(handler.get_updates(), [])
 
         self.assertEqual(handler.get_updates_backoff_seconds, 17.0)
+
+    def test_long_poll_timeout_is_an_empty_batch_without_backoff(self) -> None:
+        handler = TelegramHandler("test-token")
+        handler._get_updates_failure_count = 3
+        handler.get_updates_backoff_seconds = 8.0
+
+        with patch.object(
+            handler,
+            "_get",
+            side_effect=TelegramRequestTimeout("getUpdates"),
+        ):
+            self.assertEqual(handler.get_updates(timeout=20), [])
+
+        self.assertEqual(handler._get_updates_failure_count, 0)
+        self.assertEqual(handler.get_updates_backoff_seconds, 0.0)
+
+    def test_non_poll_timeout_still_raises(self) -> None:
+        handler = TelegramHandler("test-token")
+
+        with patch("telegram_handler.requests.get", side_effect=requests.Timeout):
+            with self.assertRaises(TelegramRequestTimeout) as raised:
+                handler.get_me()
+
+        self.assertEqual(raised.exception.method, "getMe")
+
+    def test_photo_timeout_can_be_bounded_by_caller(self) -> None:
+        handler = TelegramHandler("test-token")
+
+        with patch.object(handler, "_post", return_value={"ok": True}) as request:
+            handler.send_photo(123, b"image", timeout_seconds=45)
+
+        self.assertEqual(request.call_args.kwargs["timeout"], 45)
 
 
 if __name__ == "__main__":

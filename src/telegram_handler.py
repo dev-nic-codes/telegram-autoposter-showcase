@@ -30,9 +30,17 @@ class TelegramAPIError(RuntimeError):
         super().__init__(f"Telegram API error on {method}:{code_text} {self.description}")
 
 
+class TelegramRequestTimeout(RuntimeError):
+    """Network timeout for one Telegram Bot API method."""
+
+    def __init__(self, method: str):
+        self.method = method
+        super().__init__(f"Telegram API timeout on {method}")
+
+
 class TelegramHandler:
     """Handles all Telegram API operations"""
-
+    
     def __init__(self, bot_token: str):
         self.bot_token = bot_token
         self.base_url = f"https://api.telegram.org/bot{bot_token}"
@@ -48,51 +56,54 @@ class TelegramHandler:
         if self.bot_token:
             text = text.replace(self.bot_token, "<redacted>")
         return text
-
-    def _post(
-        self, method: str, params: Dict[str, Any] = None, files: Dict[str, Any] = None, timeout: int = 60
-    ) -> Dict[str, Any]:
+    
+    def _post(self, method: str, params: Dict[str, Any] = None, 
+              files: Dict[str, Any] = None, timeout: int = 60) -> Dict[str, Any]:
         """Make a POST request to Telegram API"""
         url = f"{self.base_url}/{method}"
-
+        
         try:
             r = requests.post(url, data=params or {}, files=files, timeout=timeout)
             data = r.json()
-
+            
             if not data.get("ok"):
                 raise TelegramAPIError(method, data)
-
+            
             return data
         except requests.exceptions.Timeout:
-            raise RuntimeError(f"Telegram API timeout on {method}")
+            raise TelegramRequestTimeout(method)
         except requests.exceptions.RequestException as e:
-            raise RuntimeError(f"Telegram API request failed on {method}: {self._safe_exception_text(e)}")
+            raise RuntimeError(
+                f"Telegram API request failed on {method}: {self._safe_exception_text(e)}"
+            )
         except json.JSONDecodeError:
             raise RuntimeError(f"Telegram API returned invalid JSON on {method}")
-
+    
     def _get(self, method: str, params: Dict[str, Any] = None, timeout: int = 60) -> Dict[str, Any]:
         """Make a GET request to Telegram API"""
         url = f"{self.base_url}/{method}"
-
+        
         try:
             r = requests.get(url, params=params or {}, timeout=timeout)
             data = r.json()
-
+            
             if not data.get("ok"):
                 raise TelegramAPIError(method, data)
-
+            
             return data
         except requests.exceptions.Timeout:
-            raise RuntimeError(f"Telegram API timeout on {method}")
+            raise TelegramRequestTimeout(method)
         except requests.exceptions.RequestException as e:
-            raise RuntimeError(f"Telegram API request failed on {method}: {self._safe_exception_text(e)}")
+            raise RuntimeError(
+                f"Telegram API request failed on {method}: {self._safe_exception_text(e)}"
+            )
         except json.JSONDecodeError:
             raise RuntimeError(f"Telegram API returned invalid JSON on {method}")
-
+    
     def get_me(self, timeout: int = 45) -> Dict[str, Any]:
         """Get bot information"""
         return self._get("getMe", timeout=timeout)
-
+    
     def delete_webhook(self) -> None:
         """Delete webhook to enable long polling"""
         try:
@@ -104,7 +115,11 @@ class TelegramHandler:
     def _is_get_updates_conflict(self, error: Exception) -> bool:
         """Return True when Telegram rejected long polling because another poll request is active."""
         message = str(error).lower()
-        return "getupdates" in message and "409" in message and "terminated by other getupdates request" in message
+        return (
+            "getupdates" in message
+            and "409" in message
+            and "terminated by other getupdates request" in message
+        )
 
     def _recover_get_updates_conflict(self, offset: int) -> Optional[List[Dict[str, Any]]]:
         """Try to take over long polling when Telegram still sees an old poll request."""
@@ -172,7 +187,7 @@ class TelegramHandler:
         except Exception as e:
             log(f"Could not clear bot commands: {e}", "WARN")
             return False
-
+    
     def send_message(
         self,
         chat_id: int,
@@ -185,66 +200,72 @@ class TelegramHandler:
         params = {
             "chat_id": str(chat_id),
             "text": text[:4096],  # Telegram limit
-            "disable_notification": disable_notification,
+            "disable_notification": disable_notification
         }
 
         if parse_mode:
             params["parse_mode"] = parse_mode
-
+        
         if reply_markup:
             params["reply_markup"] = json.dumps(reply_markup)
-
+        
         return self._post("sendMessage", params=params, timeout=60)
-
-    def send_photo(
-        self,
-        chat_id: Any,
-        photo_bytes: bytes,
-        caption: str = "",
-        reply_markup: Optional[Dict] = None,
-        disable_notification: bool = False,
-        has_spoiler: bool = False,
-    ) -> Dict[str, Any]:
+    
+    def send_photo(self, chat_id: Any, photo_bytes: bytes,
+                   caption: str = "", reply_markup: Optional[Dict] = None,
+                   disable_notification: bool = False,
+                   has_spoiler: bool = False,
+                   timeout_seconds: int = 90) -> Dict[str, Any]:
         """Send photo"""
-        params = {"chat_id": str(chat_id), "caption": caption[:1024], "disable_notification": disable_notification}
+        params = {
+            "chat_id": str(chat_id),
+            "caption": caption[:1024],
+            "disable_notification": disable_notification
+        }
 
         if has_spoiler:
             params["has_spoiler"] = True
-
+        
         if reply_markup:
             params["reply_markup"] = json.dumps(reply_markup)
-
+        
         files = {"photo": ("photo.jpg", BytesIO(photo_bytes))}
-
-        return self._post("sendPhoto", params=params, files=files, timeout=90)
-
-    def send_video(
-        self,
-        chat_id: Any,
-        video_bytes: bytes,
-        caption: str = "",
-        reply_markup: Optional[Dict] = None,
-        disable_notification: bool = False,
-        supports_streaming: bool = True,
-        has_spoiler: bool = False,
-    ) -> Dict[str, Any]:
+        
+        return self._post(
+            "sendPhoto",
+            params=params,
+            files=files,
+            timeout=max(10, int(timeout_seconds or 90)),
+        )
+    
+    def send_video(self, chat_id: Any, video_bytes: bytes,
+                   caption: str = "", reply_markup: Optional[Dict] = None,
+                   disable_notification: bool = False,
+                   supports_streaming: bool = True,
+                   has_spoiler: bool = False,
+                   timeout_seconds: int = 180) -> Dict[str, Any]:
         """Send video"""
         params = {
             "chat_id": str(chat_id),
             "caption": caption[:1024],
             "supports_streaming": supports_streaming,
-            "disable_notification": disable_notification,
+            "disable_notification": disable_notification
         }
 
         if has_spoiler:
             params["has_spoiler"] = True
-
+        
         if reply_markup:
             params["reply_markup"] = json.dumps(reply_markup)
-
+        
         files = {"video": ("video.mp4", BytesIO(video_bytes))}
-
-        return self._post("sendVideo", params=params, files=files, timeout=180)
+        
+        return self._post(
+            "sendVideo",
+            params=params,
+            files=files,
+            timeout=max(15, int(timeout_seconds or 180)),
+        )
 
     def send_media_group(
         self,
@@ -253,6 +274,7 @@ class TelegramHandler:
         caption: str = "",
         disable_notification: bool = False,
         has_spoiler: bool = False,
+        timeout_seconds: int = 180,
     ) -> Dict[str, Any]:
         """Send a Telegram media group made from downloaded photo bytes."""
         if not isinstance(media_items, list) or len(media_items) < 2:
@@ -284,39 +306,44 @@ class TelegramHandler:
             "disable_notification": disable_notification,
         }
 
-        return self._post("sendMediaGroup", params=params, files=files, timeout=180)
-
-    def send_document(
-        self,
-        chat_id: int,
-        document_bytes: bytes,
-        filename: str = "file.bin",
-        caption: str = "",
-        reply_markup: Optional[Dict] = None,
-        disable_notification: bool = False,
-    ) -> Dict[str, Any]:
+        return self._post(
+            "sendMediaGroup",
+            params=params,
+            files=files,
+            timeout=max(15, int(timeout_seconds or 180)),
+        )
+    
+    def send_document(self, chat_id: int, document_bytes: bytes, 
+                     filename: str = "file.bin", caption: str = "",
+                     reply_markup: Optional[Dict] = None,
+                     disable_notification: bool = False) -> Dict[str, Any]:
         """Send document"""
-        params = {"chat_id": str(chat_id), "caption": caption[:1024], "disable_notification": disable_notification}
-
+        params = {
+            "chat_id": str(chat_id),
+            "caption": caption[:1024],
+            "disable_notification": disable_notification
+        }
+        
         if reply_markup:
             params["reply_markup"] = json.dumps(reply_markup)
-
+        
         files = {"document": (filename, BytesIO(document_bytes))}
-
+        
         return self._post("sendDocument", params=params, files=files, timeout=120)
-
-    def edit_message_reply_markup(self, chat_id: int, message_id: int, reply_markup: Optional[Dict] = None) -> None:
+    
+    def edit_message_reply_markup(self, chat_id: int, message_id: int,
+                                  reply_markup: Optional[Dict] = None) -> None:
         """Edit message reply markup (inline keyboard)"""
         params = {
             "chat_id": str(chat_id),
             "message_id": int(message_id),
         }
-
+        
         if reply_markup:
             params["reply_markup"] = json.dumps(reply_markup)
         else:
             params["reply_markup"] = json.dumps({"inline_keyboard": []})
-
+        
         try:
             self._post("editMessageReplyMarkup", params=params, timeout=30)
         except Exception as e:
@@ -353,22 +380,25 @@ class TelegramHandler:
                 return True
             log(f"Could not edit message text: {e}", "WARN")
             return False
-
+    
     def answer_callback_query(self, callback_query_id: str, text: str = "") -> None:
         """Answer callback query"""
         try:
             params = {"callback_query_id": callback_query_id}
             if text:
                 params["text"] = text[:200]
-
+            
             self._post("answerCallbackQuery", params=params, timeout=20)
         except Exception as e:
             log(f"Could not answer callback: {e}", "WARN")
-
+    
     def get_updates(self, offset: int = 0, timeout: int = 20) -> List[Dict[str, Any]]:
         """Get updates using long polling"""
-        params = {"timeout": timeout, "offset": offset}
-
+        params = {
+            "timeout": timeout,
+            "offset": offset
+        }
+        
         try:
             request_timeout = max(timeout + 5, 10)
             data = self._get("getUpdates", params=params, timeout=request_timeout)
@@ -376,6 +406,13 @@ class TelegramHandler:
             self.get_updates_backoff_seconds = 0.0
             return data.get("result", [])
         except Exception as e:
+            # A read timeout at the end of a long poll is equivalent to an empty
+            # update batch. It is not Telegram rate limiting or a bot failure.
+            if isinstance(e, TelegramRequestTimeout) and e.method == "getUpdates":
+                self._get_updates_failure_count = 0
+                self.get_updates_backoff_seconds = 0.0
+                return []
+
             if self._is_get_updates_conflict(e):
                 recovered = self._recover_get_updates_conflict(offset)
                 if recovered is not None:
@@ -394,11 +431,14 @@ class TelegramHandler:
                 "WARN",
             )
             return []
-
+    
     def get_chat_member(self, chat_id: str, user_id: int) -> Dict[str, Any]:
         """Get chat member information"""
-        params = {"chat_id": chat_id, "user_id": user_id}
-
+        params = {
+            "chat_id": chat_id,
+            "user_id": user_id
+        }
+        
         return self._get("getChatMember", params=params, timeout=20)
 
     def get_chat(self, chat_id: Any) -> Dict[str, Any]:
@@ -426,7 +466,7 @@ class TelegramHandler:
 
         data = self._post("setMessageReaction", params=params, timeout=30)
         return bool(data.get("result", True))
-
+    
     def test_bot_token(self) -> tuple[bool, str]:
         """Test if bot token is valid"""
         last_error = "Unknown error"
@@ -440,7 +480,7 @@ class TelegramHandler:
                 last_error = str(e)
 
         return False, last_error
-
+    
     def test_can_message_admin(self, admin_id: int) -> tuple[bool, str]:
         """Test if bot can send messages to admin"""
         try:
@@ -448,35 +488,38 @@ class TelegramHandler:
             return True, "Success"
         except Exception as e:
             return False, str(e)
-
+    
     def test_is_channel_admin(self, channel_username: str, bot_id: int) -> tuple[bool, str]:
         """Test if bot is admin in channel"""
         try:
             member = self.get_chat_member(channel_username, bot_id)
             status = member.get("result", {}).get("status", "")
-
+            
             if status in ["administrator", "creator"]:
                 return True, f"Bot is {status}"
             else:
                 return False, f"Bot status is '{status}', needs to be administrator"
         except Exception as e:
             return False, str(e)
-
+    
     def create_inline_keyboard(self, buttons: List[List[Dict[str, str]]]) -> Dict:
         """Create inline keyboard markup"""
         return {"inline_keyboard": buttons}
-
+    
     def create_approval_keyboard(self) -> Dict:
         """Create standard approval keyboard"""
-        return self.create_inline_keyboard(
-            [[{"text": "❌ Skip", "callback_data": "skip"}, {"text": "✅ Approve", "callback_data": "approve"}]]
-        )
-
+        return self.create_inline_keyboard([
+            [
+                {"text": "❌ Skip", "callback_data": "skip"},
+                {"text": "✅ Approve", "callback_data": "approve"}
+            ]
+        ])
+    
     def looks_like_image(self, data: bytes) -> bool:
         """Check if bytes look like an image"""
         if not data or len(data) < 16:
             return False
-
+        
         # Check for image headers
         if data.startswith(b"\xff\xd8\xff"):  # JPEG
             return True
@@ -486,5 +529,5 @@ class TelegramHandler:
             return True
         if data.startswith(b"GIF87a") or data.startswith(b"GIF89a"):  # GIF
             return True
-
+        
         return False

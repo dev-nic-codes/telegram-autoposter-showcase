@@ -105,7 +105,9 @@ class Config:
         self.weekly_schedule: Dict[str, Dict[str, Any]] = {}
         self.emergency_pause_enabled: bool = True
         self.emergency_pause_window_minutes: int = 30
-        self.emergency_pause_thresholds: Dict[str, int] = dict(self.EMERGENCY_PAUSE_THRESHOLD_DEFAULTS)
+        self.emergency_pause_thresholds: Dict[str, int] = dict(
+            self.EMERGENCY_PAUSE_THRESHOLD_DEFAULTS
+        )
         self.emergency_pause_notify_admin: bool = True
         self.auto_recovery_enabled: bool = True
         self.auto_recovery_upload_retries: int = 2
@@ -163,12 +165,12 @@ class Config:
         self.spoiler_posts_enabled: bool = False
         self.auto_reactions_enabled: bool = True
         self.auto_reaction_emojis: List[str] = [
-            "\U0001f44d",
+            "\U0001F44D",
             "\u2764",
-            "\U0001f525",
-            "\U0001f970",
-            "\U0001f44f",
-            "\U0001f63b",
+            "\U0001F525",
+            "\U0001F970",
+            "\U0001F44F",
+            "\U0001F63B",
         ]
 
         # Media settings
@@ -425,7 +427,11 @@ class Config:
             elif isinstance(raw_variant, dict):
                 name = str(raw_variant.get("name") or f"Variant {index}").strip()
                 mode = str(raw_variant.get("mode") or "").strip().lower()
-                template = str(raw_variant.get("template") or raw_variant.get("caption_template") or "").strip()
+                template = str(
+                    raw_variant.get("template")
+                    or raw_variant.get("caption_template")
+                    or ""
+                ).strip()
                 footer_template = str(
                     raw_variant.get("footer_template")
                     or raw_variant.get("caption_footer_template")
@@ -626,7 +632,9 @@ class Config:
 
     def get_subreddit_caption_variants(self, subreddit: str) -> List[Dict[str, Any]]:
         """Return per-subreddit caption variants, if configured."""
-        return self._clean_caption_variants(self.get_effective_subreddit_rule(subreddit).get("caption_variants", []))
+        return self._clean_caption_variants(
+            self.get_effective_subreddit_rule(subreddit).get("caption_variants", [])
+        )
 
     def _sanitize_profile_key(self, raw_value: str, fallback: str) -> str:
         """Create a safe file/thread identifier for a bot profile."""
@@ -691,7 +699,9 @@ class Config:
         self.emergency_pause_thresholds = self._clean_emergency_pause_thresholds(
             data.get("emergency_pause_thresholds", {})
         )
-        self.emergency_pause_notify_admin = bool(data.get("emergency_pause_notify_admin", True))
+        self.emergency_pause_notify_admin = bool(
+            data.get("emergency_pause_notify_admin", True)
+        )
         self.auto_recovery_enabled = bool(data.get("auto_recovery_enabled", True))
         self.auto_recovery_upload_retries = self._coerce_int(
             data.get("auto_recovery_upload_retries", 2),
@@ -705,7 +715,9 @@ class Config:
             minimum=0,
         )
         self.auto_recovery_retry_delay_seconds = min(60, self.auto_recovery_retry_delay_seconds)
-        self.auto_recovery_compress_on_retry = bool(data.get("auto_recovery_compress_on_retry", True))
+        self.auto_recovery_compress_on_retry = bool(
+            data.get("auto_recovery_compress_on_retry", True)
+        )
         self.auto_recovery_video_target_mb = min(
             45,
             self._coerce_int(data.get("auto_recovery_video_target_mb", 30), 30, minimum=1),
@@ -767,8 +779,12 @@ class Config:
             minimum=0.0,
             maximum=10000.0,
         )
-        self.image_screenshot_filter_enabled = bool(data.get("image_screenshot_filter_enabled", False))
-        self.image_text_heavy_filter_enabled = bool(data.get("image_text_heavy_filter_enabled", False))
+        self.image_screenshot_filter_enabled = bool(
+            data.get("image_screenshot_filter_enabled", False)
+        )
+        self.image_text_heavy_filter_enabled = bool(
+            data.get("image_text_heavy_filter_enabled", False)
+        )
         self.image_text_heavy_max_edge_density = self._coerce_float(
             data.get("image_text_heavy_max_edge_density", 0.18),
             0.18,
@@ -781,9 +797,13 @@ class Config:
         self.subreddit_rules = self._clean_subreddit_rules(data.get("subreddit_rules", {}))
 
         self.max_images_in_row = int(data.get("max_images_in_row", 3) or 0)
-        self.avoid_duplicate_subreddit_streak = int(data.get("avoid_duplicate_subreddit_streak", 3) or 0)
+        self.avoid_duplicate_subreddit_streak = int(
+            data.get("avoid_duplicate_subreddit_streak", 3) or 0
+        )
         self.duplicate_crosspost_blocking = bool(data.get("duplicate_crosspost_blocking", True))
-        self.duplicate_title_similarity_enabled = bool(data.get("duplicate_title_similarity_enabled", True))
+        self.duplicate_title_similarity_enabled = bool(
+            data.get("duplicate_title_similarity_enabled", True)
+        )
         self.duplicate_title_similarity_threshold = self._coerce_float(
             data.get("duplicate_title_similarity_threshold", 0.88),
             0.88,
@@ -807,7 +827,9 @@ class Config:
             8,
             minimum=1,
         )
-        self.smart_scoring_weights = self._clean_smart_scoring_weights(data.get("smart_scoring_weights", {}))
+        self.smart_scoring_weights = self._clean_smart_scoring_weights(
+            data.get("smart_scoring_weights", {})
+        )
 
         self.caption_mode = str(data.get("caption_mode", "template") or "template").strip()
         if self.caption_mode not in self.CAPTION_MODES:
@@ -823,12 +845,12 @@ class Config:
             data.get(
                 "auto_reaction_emojis",
                 [
-                    "\U0001f44d",
+                    "\U0001F44D",
                     "\u2764",
-                    "\U0001f525",
-                    "\U0001f970",
-                    "\U0001f44f",
-                    "\U0001f63b",
+                    "\U0001F525",
+                    "\U0001F970",
+                    "\U0001F44F",
+                    "\U0001F63B",
                 ],
             )
         )
@@ -838,8 +860,12 @@ class Config:
             300,
             minimum=0,
         )
-        self.video_audio_policy = self._normalize_video_audio_policy(data.get("video_audio_policy", "allow_silent"))
-        self.video_orientation_rule = self._normalize_video_orientation_rule(data.get("video_orientation_rule", "any"))
+        self.video_audio_policy = self._normalize_video_audio_policy(
+            data.get("video_audio_policy", "allow_silent")
+        )
+        self.video_orientation_rule = self._normalize_video_orientation_rule(
+            data.get("video_orientation_rule", "any")
+        )
         self.video_convert_to_mp4 = bool(data.get("video_convert_to_mp4", True))
         self.video_compression_enabled = bool(data.get("video_compression_enabled", True))
         self.max_download_mb = int(data.get("max_download_mb", 45) or 0)
@@ -1065,7 +1091,11 @@ class Config:
         value = str(self.user_agent or "").strip().lower()
         if not value:
             return True
-        return value.startswith("mozilla/5.0") or "reddittotelegram/2.0" in value or "your_reddit_username" in value
+        return (
+            value.startswith("mozilla/5.0")
+            or "reddittotelegram/2.0" in value
+            or "your_reddit_username" in value
+        )
 
     def is_configured(self) -> bool:
         """Check if essential configuration is present."""
@@ -1073,7 +1103,12 @@ class Config:
             valid, _ = self.validate()
             return valid
 
-        return bool(self.bot_token and self.get_admin_user_ids() and self.channels and self.subreddits)
+        return bool(
+            self.bot_token
+            and self.get_admin_user_ids()
+            and self.channels
+            and self.subreddits
+        )
 
     def validate(self) -> tuple[bool, str]:
         """Validate configuration."""
@@ -1189,9 +1224,9 @@ class Config:
 
             cfg = Config(self.config_path)
             cfg._apply_data(merged)
-            cfg.profile_name = (
-                str(bot_data.get("name") or bot_data.get("id") or f"Bot {index}").strip() or f"Bot {index}"
-            )
+            cfg.profile_name = str(
+                bot_data.get("name") or bot_data.get("id") or f"Bot {index}"
+            ).strip() or f"Bot {index}"
             cfg.profile_key = self._sanitize_profile_key(
                 str(bot_data.get("id") or cfg.profile_name),
                 f"bot_{index}",

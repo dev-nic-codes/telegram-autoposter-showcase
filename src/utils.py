@@ -21,11 +21,11 @@ CURRENT_LOG_LEVEL = LOG_LEVELS["INFO"]
 LOG_HISTORY = deque(maxlen=500)
 LOG_HISTORY_LOCK = threading.Lock()
 LEVEL_COLORS = {
-    "DEBUG": "\x1b[90m",  # Bright black / gray
-    "INFO": "\x1b[36m",  # Cyan
-    "WARN": "\x1b[33m",  # Yellow
-    "ERROR": "\x1b[31m",  # Red
-    "SUCCESS": "\x1b[32m",  # Green
+    "DEBUG": "\x1b[90m",   # Bright black / gray
+    "INFO": "\x1b[36m",    # Cyan
+    "WARN": "\x1b[33m",    # Yellow
+    "ERROR": "\x1b[31m",   # Red
+    "SUCCESS": "\x1b[32m", # Green
 }
 
 

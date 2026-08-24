@@ -8,7 +8,7 @@ A local-first Reddit-to-Telegram publishing system created by Nic. It supports m
 
 - Python 3.10 or newer; Python 3.12 is the production baseline.
 - A Telegram bot token and an authorized admin user/chat ID.
-- A Reddit application client ID and secret.
+- A Reddit application client ID and secret are recommended for the most reliable fetching; public RSS fallback is supported.
 - `ffmpeg` and `ffprobe` for video inspection and conversion.
 
 ## Windows setup
@@ -41,7 +41,7 @@ Keep `config.json`, state files, credentials, logs, downloads, and backups out o
 
 ## Reddit access
 
-Reliable fetching requires app-only OAuth. Add your Reddit application credentials and a descriptive user agent to `config.json`:
+App-only OAuth provides the most reliable fetching. Without it, the bot uses Reddit's public RSS feeds when anonymous JSON access is unavailable or rate-limited. Add application credentials and a descriptive user agent to `config.json`:
 
 ```json
 {
@@ -57,7 +57,8 @@ Create an application at `https://www.reddit.com/prefs/apps`. A startup prefligh
 
 - Single-bot and multi-bot profiles with isolated state.
 - Automatic schedules, quiet hours, peak periods, and per-day overrides.
-- Private previews with approve, queue, re-roll, skip, and block actions.
+- Telegram-native photo, video, and gallery previews with bounded uploads and private approval controls.
+- Non-blocking admin actions and in-memory media reuse between preview and publication.
 - Canonical URL, crosspost, fuzzy-title, and optional author-cooldown deduplication.
 - Weighted content scoring using votes, comments, freshness, media type, title quality, and source repetition.
 - Configurable captions, rotated variants, spoilers, reactions, and per-subreddit rules.
@@ -97,7 +98,7 @@ Administrative messages and callback queries are restricted to configured IDs.
 
 Successful and skipped items are recorded so they are not selected again. Optional scoring ranks usable candidates while retaining weighted variety. Media is validated before upload; oversized or incompatible videos can be converted or compressed when enabled.
 
-Auto-recovery can retry failed uploads, compress media for another attempt, skip stuck previews, and alert admins after repeated failures. Emergency rules pause posting when configured failure thresholds are reached.
+Images remain Telegram photos rather than falling back to file attachments. Auto-recovery can retry failed uploads, compress media for another attempt, skip stuck previews, and alert admins after repeated failures. Emergency rules pause posting when configured failure thresholds are reached.
 
 ## Local dashboard and backups
 

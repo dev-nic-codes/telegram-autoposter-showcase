@@ -10,14 +10,13 @@ from typing import Dict, Any, List, Optional, Tuple
 from datetime import datetime, timezone
 from utils import log
 
-
 class ContentFilter:
     """Filters Reddit posts based on configured rules"""
-
+    
     def __init__(self, config):
         """
         Initialize filter with configuration.
-
+        
         Args:
             config: Config object with filter settings
         """
@@ -36,7 +35,7 @@ class ContentFilter:
             "caption_footer": "",
             "priority_weight": 1.0,
         }
-
+    
     def should_skip_post(
         self,
         post: Dict[str, Any],
@@ -46,17 +45,19 @@ class ContentFilter:
     ) -> bool:
         """
         Determine if post should be skipped.
-
+        
         Args:
             post: Post dictionary from Reddit
             reason_list: Optional list to append skip reasons to
-
+        
         Returns:
             True if post should be skipped
         """
         rule = self._effective_rule(post.get("subreddit", ""))
         min_upvotes = int(rule.get("min_upvotes", self.config.min_upvotes) or 0)
-        max_post_age_hours = int(rule.get("max_post_age_hours", self.config.max_post_age_hours) or 0)
+        max_post_age_hours = int(
+            rule.get("max_post_age_hours", self.config.max_post_age_hours) or 0
+        )
         skip_nsfw = bool(rule.get("skip_nsfw", self.config.skip_nsfw))
         media_type = str(rule.get("media_type", "any") or "any")
 
@@ -65,7 +66,7 @@ class ContentFilter:
             if reason_list is not None:
                 reason_list.append("NSFW content")
             return True
-
+        
         # Minimum upvotes
         if post.get("upvotes", 0) < min_upvotes:
             if reason_list is not None:
@@ -89,9 +90,13 @@ class ContentFilter:
                 gallery_count = len(gallery_items)
             else:
                 gallery_count = int(post.get("gallery_count", 0) or 0)
-            has_deferred_album = isinstance(gallery_items, list) and any(
-                isinstance(item, dict) and str(item.get("source") or "") in {"imgur_album", "external_album"}
-                for item in gallery_items
+            has_deferred_album = (
+                isinstance(gallery_items, list)
+                and any(
+                    isinstance(item, dict)
+                    and str(item.get("source") or "") in {"imgur_album", "external_album"}
+                    for item in gallery_items
+                )
             )
             min_items = max(2, int(getattr(self.config, "min_gallery_items", 2) or 2))
             max_items = max(2, int(getattr(self.config, "max_gallery_items", 10) or 10))
@@ -101,7 +106,7 @@ class ContentFilter:
                 return True
             if gallery_count > max_items:
                 post["gallery_count"] = max_items
-
+        
         # Post age
         if not ignore_age and max_post_age_hours > 0:
             created_utc = post.get("created_utc", 0)
@@ -109,12 +114,12 @@ class ContentFilter:
                 post_time = datetime.fromtimestamp(created_utc, tz=timezone.utc)
                 now = datetime.now(timezone.utc)
                 age_hours = (now - post_time).total_seconds() / 3600
-
+                
                 if age_hours > max_post_age_hours:
                     if reason_list is not None:
                         reason_list.append(f"Too old: {age_hours:.1f}h > {max_post_age_hours}h")
                     return True
-
+        
         # Title blacklist
         title = post.get("title", "").lower()
         for banned_word in self.config.title_blacklist:
@@ -122,7 +127,7 @@ class ContentFilter:
                 if reason_list is not None:
                     reason_list.append(f"Blacklisted word: '{banned_word}'")
                 return True
-
+        
         # Title whitelist (if set)
         if self.config.title_whitelist:
             found = False
@@ -130,14 +135,14 @@ class ContentFilter:
                 if allowed_word.lower() in title:
                     found = True
                     break
-
+            
             if not found:
                 if reason_list is not None:
                     reason_list.append("Not in whitelist")
                 return True
-
+        
         return False
-
+    
     def filter_posts(
         self,
         posts: List[Dict[str, Any]],
@@ -147,66 +152,66 @@ class ContentFilter:
     ) -> List[Dict[str, Any]]:
         """
         Filter list of posts based on all rules.
-
+        
         Args:
             posts: List of post dictionaries
             verbose: If True, log why posts are filtered
-
+        
         Returns:
             Filtered list of posts
         """
         filtered = []
         skipped_count = 0
-
+        
         for post in posts:
             reasons = []
-
+            
             if self.should_skip_post(post, reasons, ignore_age=ignore_age):
                 skipped_count += 1
                 if verbose and reasons:
                     log(f"Filtered r/{post.get('subreddit')}/{post.get('id')}: {', '.join(reasons)}")
                 continue
-
+            
             filtered.append(post)
-
+        
         if skipped_count > 0:
             log(f"Filtered out {skipped_count} posts, {len(filtered)} remaining", "DEBUG")
-
+        
         return filtered
-
+    
     def should_force_video(self, img_streak: int) -> bool:
         """
         Check if we should force next post to be video.
-
+        
         Args:
             img_streak: Current consecutive image count
-
+        
         Returns:
             True if should force video
         """
         return img_streak >= self.config.max_images_in_row
-
+    
     def should_avoid_subreddit(self, subreddit: str, recent_subreddits: List[str]) -> bool:
         """
         Check if we should avoid this subreddit to maintain variety.
-
+        
         Args:
             subreddit: Subreddit name to check
             recent_subreddits: List of recently posted subreddit names
-
+        
         Returns:
             True if should avoid this subreddit
         """
         if not recent_subreddits or self.config.avoid_duplicate_subreddit_streak <= 0:
             return False
-
+        
         # Check last N subreddits
-        recent = recent_subreddits[-self.config.avoid_duplicate_subreddit_streak :]
-
+        recent = recent_subreddits[-self.config.avoid_duplicate_subreddit_streak:]
+        
         # If all recent posts are from same subreddit, avoid it
         if all(sr == subreddit for sr in recent):
             return True
-
+        
         return False
 
     def _log_normalized(self, value: Any, max_value: float) -> float:
@@ -402,7 +407,7 @@ class ContentFilter:
         ]
         ranked.sort(key=lambda item: item[0], reverse=True)
         return ranked
-
+    
     def pick_best_post(
         self,
         posts: List[Dict[str, Any]],
@@ -414,18 +419,18 @@ class ContentFilter:
     ) -> Optional[Dict[str, Any]]:
         """
         Pick the best post from a list based on preferences.
-
+        
         Args:
             posts: List of candidate posts
             force_type: Force 'image' or 'video' type
             avoid_subreddit: Avoid this subreddit if possible
-
+        
         Returns:
             Best post or None
         """
         if not posts:
             return None
-
+        
         # Filter by type if forced
         if force_type:
             typed_posts = [p for p in posts if p.get("type") == force_type]
@@ -433,13 +438,13 @@ class ContentFilter:
                 posts = typed_posts
             else:
                 log(f"No {force_type} posts available, using any type", "WARN")
-
+        
         # Avoid specific subreddit if possible
         if avoid_subreddit:
             other_posts = [p for p in posts if p.get("subreddit") != avoid_subreddit]
             if other_posts:
                 posts = other_posts
-
+        
         if getattr(self.config, "smart_scoring_enabled", True):
             ranked = self.rank_posts(
                 posts,

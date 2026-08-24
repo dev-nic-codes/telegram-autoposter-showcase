@@ -9,14 +9,13 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import random
 from utils import log, parse_time
 
-
 class Scheduler:
     """Manages posting schedule and timing"""
-
+    
     def __init__(self, config):
         """
         Initialize scheduler with configuration.
-
+        
         Args:
             config: Config object with schedule settings
         """
@@ -145,49 +144,49 @@ class Scheduler:
     def is_weekly_schedule_paused(self, when: Optional[datetime] = None) -> bool:
         """Return True if the active weekly rule pauses posting."""
         return bool(self.get_effective_schedule(when).get("paused", False))
-
+    
     def calculate_next_post_time(self, last_tick: Optional[str]) -> datetime:
         """
         Calculate when the next post should be created.
-
+        
         Args:
             last_tick: ISO timestamp of last post tick
-
+        
         Returns:
             Datetime of next post
         """
         if not last_tick:
             return datetime.now(timezone.utc)
-
+        
         try:
             last = datetime.fromisoformat(last_tick)
         except (ValueError, TypeError):
             return datetime.now(timezone.utc)
-
+        
         interval_minutes = self.get_effective_interval_minutes()
         next_time = last + timedelta(minutes=interval_minutes)
-
+        
         return next_time
-
+    
     def should_create_next_post(self, last_tick: Optional[str]) -> bool:
         """
         Check if it's time to create the next post.
-
+        
         Args:
             last_tick: ISO timestamp of last post tick
-
+        
         Returns:
             True if time for next post
         """
         next_time = self.calculate_next_post_time(last_tick)
         now = datetime.now(timezone.utc)
-
+        
         return now >= next_time
-
+    
     def is_within_active_hours(self, when: Optional[datetime] = None) -> bool:
         """
         Check if current time is within active hours.
-
+        
         Returns:
             True if within active hours (or if feature disabled)
         """
@@ -205,18 +204,18 @@ class Scheduler:
         # Parse start and end times
         start_time = parse_time(str(schedule.get("active_hours_start", "08:00")))
         end_time = parse_time(str(schedule.get("active_hours_end", "23:00")))
-
+        
         if not start_time or not end_time:
             log("Invalid active hours format, ignoring", "WARN")
             return True
-
+        
         current_hour = local_now.hour
         current_minute = local_now.minute
         current_total_minutes = current_hour * 60 + current_minute
-
+        
         start_total = start_time[0] * 60 + start_time[1]
         end_total = end_time[0] * 60 + end_time[1]
-
+        
         # Handle overnight ranges (e.g., 22:00 - 02:00)
         if start_total > end_total:
             # Active if after start OR before end
@@ -224,19 +223,20 @@ class Scheduler:
         else:
             # Active if between start and end
             return start_total <= current_total_minutes <= end_total
-
+    
     def get_next_active_time(self) -> Optional[datetime]:
         """
         Get the next time when bot will be active.
-
+        
         Returns:
             Datetime of next active period start, or None if always active
         """
-        if not getattr(self.config, "active_hours_enabled", False) and not getattr(
-            self.config, "weekly_schedule_enabled", False
+        if (
+            not getattr(self.config, "active_hours_enabled", False)
+            and not getattr(self.config, "weekly_schedule_enabled", False)
         ):
             return None
-
+        
         now = datetime.now(timezone.utc)
         if self.is_within_active_hours(now):
             return now
@@ -249,27 +249,27 @@ class Scheduler:
                 return candidate
 
         return None
-
-    def should_rate_limit_previews(
-        self, preview_times: List[str], max_previews: int = 8, window_minutes: int = 10
-    ) -> bool:
+    
+    def should_rate_limit_previews(self, preview_times: List[str], 
+                                   max_previews: int = 8,
+                                   window_minutes: int = 10) -> bool:
         """
         Check if preview rate limit is exceeded.
-
+        
         Args:
             preview_times: List of ISO timestamps of recent previews
             max_previews: Maximum previews allowed
             window_minutes: Time window in minutes
-
+        
         Returns:
             True if rate limited
         """
         if not preview_times:
             return False
-
+        
         now = datetime.now(timezone.utc)
         cutoff = now - timedelta(minutes=window_minutes)
-
+        
         # Count recent previews
         recent = 0
         for time_str in preview_times:
@@ -279,30 +279,31 @@ class Scheduler:
                     recent += 1
             except (ValueError, TypeError):
                 continue
-
+        
         if recent >= max_previews:
             log(f"Rate limited: {recent} previews in last {window_minutes} minutes", "WARN")
             return True
-
+        
         return False
-
-    def clean_old_preview_times(self, preview_times: List[str], window_minutes: int = 10) -> List[str]:
+    
+    def clean_old_preview_times(self, preview_times: List[str], 
+                                window_minutes: int = 10) -> List[str]:
         """
         Remove old preview timestamps outside the window.
-
+        
         Args:
             preview_times: List of ISO timestamps
             window_minutes: Time window to keep
-
+        
         Returns:
             Cleaned list
         """
         if not preview_times:
             return []
-
+        
         now = datetime.now(timezone.utc)
         cutoff = now - timedelta(minutes=window_minutes)
-
+        
         cleaned = []
         for time_str in preview_times:
             try:
@@ -311,48 +312,48 @@ class Scheduler:
                     cleaned.append(time_str)
             except (ValueError, TypeError):
                 continue
-
+        
         return cleaned
-
+    
     def has_reached_daily_limit(self, daily_count: int) -> bool:
         """
         Check if daily post limit has been reached.
-
+        
         Args:
             daily_count: Number of posts today
-
+        
         Returns:
             True if limit reached
         """
         daily_limit = self.get_effective_daily_limit()
         if daily_limit <= 0:
             return False  # No limit
-
+        
         return daily_count >= daily_limit
-
+    
     def get_approval_deadline(self) -> datetime:
         """
         Get deadline for auto-approval.
-
+        
         Returns:
             Datetime when pending item should auto-post
         """
         now = datetime.now(timezone.utc)
         return now + timedelta(minutes=self.config.auto_approve_after_minutes)
-
+    
     def has_approval_expired(self, deadline: Optional[str]) -> bool:
         """
         Check if approval deadline has passed.
-
+        
         Args:
             deadline: ISO timestamp of deadline
-
+        
         Returns:
             True if deadline passed
         """
         if not deadline:
             return False
-
+        
         try:
             deadline_dt = datetime.fromisoformat(deadline)
             now = datetime.now(timezone.utc)

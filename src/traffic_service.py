@@ -94,10 +94,22 @@ class TrafficService:
 
         lines = [f"{self.config.profile_name} Traffic", ""]
         lines.append("Bot")
-        lines.append(f"Users: {bot_summary['unique_users_all']} all-time, {bot_summary['unique_users_today']} today")
-        lines.append(f"Commands: {bot_summary['commands_all']} all-time, {bot_summary['commands_today']} today")
-        lines.append(f"/start: {bot_summary['starts_all']} all-time, {bot_summary['starts_today']} today")
-        lines.append(f"/help: {bot_summary['helps_all']} all-time, {bot_summary['helps_today']} today")
+        lines.append(
+            f"Users: {bot_summary['unique_users_all']} all-time, "
+            f"{bot_summary['unique_users_today']} today"
+        )
+        lines.append(
+            f"Commands: {bot_summary['commands_all']} all-time, "
+            f"{bot_summary['commands_today']} today"
+        )
+        lines.append(
+            f"/start: {bot_summary['starts_all']} all-time, "
+            f"{bot_summary['starts_today']} today"
+        )
+        lines.append(
+            f"/help: {bot_summary['helps_all']} all-time, "
+            f"{bot_summary['helps_today']} today"
+        )
 
         tracking_since = bot_summary.get("tracking_since")
         if tracking_since:
@@ -118,7 +130,6 @@ class TrafficService:
         today_start = datetime.now(timezone.utc).date().isoformat()
 
         with self._get_connection() as connection:
-
             def scalar(query: str, params: tuple[Any, ...]) -> int:
                 return int(connection.execute(query, params).fetchone()[0])
 

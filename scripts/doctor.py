@@ -30,6 +30,14 @@ def check_media_tools() -> list[str]:
     return [name for name in ("ffmpeg", "ffprobe") if shutil.which(name) is None]
 
 
+def has_reddit_credentials(config) -> bool:
+    """Support current and legacy Config credential helpers."""
+    checker = getattr(config, "has_reddit_oauth_credentials", None)
+    if not callable(checker):
+        checker = getattr(config, "has_oauth_credentials", None)
+    return bool(callable(checker) and checker())
+
+
 def run_online_checks(runtime_configs) -> list[str]:
     from telegram_handler import TelegramHandler
 
@@ -70,6 +78,7 @@ def main() -> int:
         config_path = PROJECT_ROOT / config_path
 
     errors: list[str] = []
+    warnings: list[str] = []
     try:
         runtime_configs = load_runtime_configs(config_path)
         print(f"OK configuration: {len(runtime_configs)} bot profile(s)")
@@ -84,8 +93,11 @@ def main() -> int:
         print("OK media tools: ffmpeg and ffprobe")
 
     for config in runtime_configs:
-        if not config.has_oauth_credentials():
-            errors.append(f"Reddit OAuth is not configured for {config.profile_name or 'Default'}")
+        if not has_reddit_credentials(config):
+            warnings.append(
+                f"Reddit OAuth is not configured for {config.profile_name or 'Default'}; "
+                "the RSS fallback will be used"
+            )
 
     if args.online:
         errors.extend(run_online_checks(runtime_configs))
@@ -95,6 +107,11 @@ def main() -> int:
         for error in errors:
             print(f"- {error}")
         return 1
+
+    if warnings:
+        print("\nWarnings:")
+        for warning in warnings:
+            print(f"- {warning}")
 
     print("\nAll installation checks passed.")
     return 0
